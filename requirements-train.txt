@@ -1,4 +1,3 @@
-# Only needed to retrain the network with model.py
+# Only needed to retrain the network with scripts/train_model.py
 -r requirements.txt
-scikit-learn==1.10.0
 emnist
