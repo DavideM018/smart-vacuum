@@ -55,11 +55,33 @@ def distanze_da(origine, grid, grid_size):
     return distanze
 
 
+def albero_minimo(posizioni, distanze):
+
+    # Costo dell'albero di copertura minimo (algoritmo di Prim) che collega le stanze indicate.
+    # Raises: KeyError se due stanze non sono collegate.
+
+    posizioni = list(posizioni)
+    da_collegare = {p: distanze[posizioni[0]][p] for p in posizioni[1:]}
+    costo = 0
+    while da_collegare:
+        vicina = min(da_collegare, key=da_collegare.get)
+        costo += da_collegare.pop(vicina)
+        for p in da_collegare:
+            da_collegare[p] = min(da_collegare[p], distanze[vicina][p])
+    return costo
+
+
 def coordinate(position, grid_size):
 
     # Indice 1D -> (riga, colonna) numerate da 1, per i messaggi all'utente.
     riga, colonna = divmod(position, grid_size)
     return riga + 1, colonna + 1
+
+
+def costo_pulizia(grid):
+
+    # Costo delle pulizie che restano da fare: una clean per ogni D, due per ogni V.
+    return COSTO_PULIZIA * sum(1 if cell == DIRTY else 2 for cell in grid if cell in (DIRTY, VERY_DIRTY))
 
 
 #################### DOMINIO SMART VACUUM ####################
@@ -73,12 +95,14 @@ class SmartVacuum(Problem):
 
 #################### __INIT__ ####################
 
-    def __init__(self, lettere_predette, array_goal, grid_size):
+    def __init__(self, lettere_predette, array_goal, grid_size, pulizia_immediata=True):
 
         # Arguments:
         #     lettere_predette: Stato iniziale della griglia (lista di lettere).
         #     array_goal: Stato goal della griglia (lista di lettere).
         #     grid_size: Dimensione N della griglia N x N.
+        #     pulizia_immediata: se True, in una stanza sporca l'unica azione possibile è clean
+        #         (vedi actions). False riproduce la versione precedente, per i confronti.
 
         if len(lettere_predette) != grid_size * grid_size:
             raise ValueError(f"La griglia ha {len(lettere_predette)} stanze, ne servono {grid_size}x{grid_size}.")
@@ -87,6 +111,8 @@ class SmartVacuum(Problem):
         robot_finale = find_position(array_goal, FINISH)
 
         self.grid_size = grid_size
+        self.pulizia_immediata = pulizia_immediata
+        self._alberi = {}  # stanze sporche -> costo dell'albero minimo (usato dall'euristica)
         self.robot_finale = robot_finale
         initial_state = (tuple(lettere_predette), robot_iniziale)
         goal_state = (tuple(array_goal), robot_finale)
@@ -116,8 +142,16 @@ class SmartVacuum(Problem):
         # Azioni possibili nello stato corrente:
         #   - right, left, up, down: solo verso stanze adiacenti, dentro la griglia e non X
         #   - clean: solo se la stanza corrente, nello stato corrente, è D o V
+        #
+        # Pulizia immediata: se la stanza corrente è sporca, l'unica azione è clean.
+        # Non si perde l'ottimo: ogni piano contiene le stesse azioni clean, e anticiparle alla
+        # prima visita della stanza non cambia né i movimenti né il costo. Così però la ricerca
+        # non esplora più i piani "passo ora e pulisco dopo", che sono la grande maggioranza.
 
         grid, robot_position = state
+        if self.pulizia_immediata and grid[robot_position] in (DIRTY, VERY_DIRTY):
+            return ['clean']
+
         possible_actions = [azione for azione, vicino in vicini(robot_position, self.grid_size)
                             if grid[vicino] != OBSTACLE]
 
@@ -168,39 +202,37 @@ class SmartVacuum(Problem):
 
     def h(self, node):
 
-        # Euristica ammissibile e consistente, somma di due parti:
+        # Il costo di pulizia è lo stesso in ogni piano: conta solo l'ordine in cui visitare le
+        # stanze sporche, cioè un problema del commesso viaggiatore con arrivo in F.
+        # L'euristica è la somma di due parti:
         #
-        # 1) Pulizia residua: ogni D richiede ancora una clean, ogni V due.
-        #    Questo costo va pagato comunque, quindi non è mai sovrastimato.
+        # 1) Pulizia residua: 3 per ogni D, 6 per ogni V. Va pagata comunque.
         #
-        # 2) Tragitto minimo obbligato: per ogni stanza sporca d il robot deve almeno
-        #    andare da dove si trova fino a d e poi da d fino a F. Il massimo di
-        #    dist(robot, d) + dist(d, F) su tutte le stanze sporche è quindi un limite
-        #    inferiore ai movimenti che restano. Se non ci sono stanze sporche resta
-        #    dist(robot, F). Le distanze aggirano le X.
+        # 2) Movimenti residui: dist(robot, stanza sporca più vicina) + albero di copertura
+        #    minimo che collega le stanze sporche e F.
         #
-        # Consistenza: un movimento cambia ogni distanza al più di 1 (= costo del passo);
-        # una clean riduce la parte 1 di esattamente 3 (= costo della clean) e non può
-        # ridurre la parte 2, perché per la stanza in cui si trova il robot vale
-        # dist(robot, d) + dist(d, F) = dist(robot, F), che è il minimo possibile.
+        # Ammissibilità: il robot deve prima raggiungere una stanza sporca (almeno la più vicina),
+        # poi percorrere un cammino che tocca tutte le altre e finisce in F. Quel cammino è un
+        # albero di copertura, quindi non può costare meno di quello minimo.
+        #
+        # Consistenza: un movimento cambia la distanza dalla stanza più vicina al più di 1 (= costo
+        # del passo) e non cambia l'albero. Una clean abbassa la pulizia residua di 3 (= costo della
+        # clean); se la stanza d diventa C, l'albero senza d più il tratto da d alla stanza rimasta
+        # più vicina collega ancora tutto, quindi i movimenti stimati non possono diminuire.
 
         grid, robot_position = node.state
+        sporche = tuple(i for i, cell in enumerate(grid) if cell in (DIRTY, VERY_DIRTY))
         distanze_robot = self.distanze[robot_position]
-        distanze_finale = self.distanze[self.robot_finale]
-
-        pulizie_residue = sum(1 if cell == DIRTY else 2 for cell in grid if cell in (DIRTY, VERY_DIRTY))
-        costo_pulizia = pulizie_residue * COSTO_PULIZIA
-
-        sporche = [i for i, cell in enumerate(grid) if cell in (DIRTY, VERY_DIRTY)]
         try:
-            if sporche:
-                tragitto = max(distanze_robot[d] + distanze_finale[d] for d in sporche)
-            else:
-                tragitto = distanze_robot[self.robot_finale]
+            if not sporche:
+                return distanze_robot[self.robot_finale] * COSTO_MOVIMENTO
+            if sporche not in self._alberi:
+                self._alberi[sporche] = albero_minimo(sporche + (self.robot_finale,), self.distanze)
+            movimenti = min(distanze_robot[d] for d in sporche) + self._alberi[sporche]
         except KeyError:
             return float('inf')  # una stanza sporca o F non è raggiungibile
 
-        return costo_pulizia + tragitto * COSTO_MOVIMENTO
+        return costo_pulizia(grid) + movimenti * COSTO_MOVIMENTO
 
 #################### CONTROLLO DI RAGGIUNGIBILITÀ ####################
 
@@ -215,7 +247,30 @@ class SmartVacuum(Problem):
                 if cell in (DIRTY, VERY_DIRTY, FINISH) and i not in raggiungibili]
 
 
-#################### EURISTICA ORIGINALE (per confronto nella relazione) ####################
+#################### EURISTICHE PRECEDENTI (per confronto) ####################
+
+def heuristic_tragitto(problem):
+
+    # Seconda versione: pulizia residua + il tragitto più lungo che il robot non può evitare,
+    # max su ogni stanza sporca d di dist(robot, d) + dist(d, F). È ammissibile e consistente,
+    # ma guarda una sola stanza alla volta, quindi stima meno dell'albero minimo.
+
+    distanze_finale = problem.distanze[problem.robot_finale]
+
+    def h(node):
+        grid, robot_position = node.state
+        distanze_robot = problem.distanze[robot_position]
+        sporche = [i for i, cell in enumerate(grid) if cell in (DIRTY, VERY_DIRTY)]
+        try:
+            tragitto = max((distanze_robot[d] + distanze_finale[d] for d in sporche),
+                           default=distanze_robot[problem.robot_finale])
+        except KeyError:
+            return float('inf')
+        return costo_pulizia(grid) + tragitto * COSTO_MOVIMENTO
+
+    return h
+
+
 
 def heuristic_originale(problem):
 
@@ -238,8 +293,8 @@ def heuristic_originale(problem):
     return h
 
 
-def crea_problema(lettere_predette, grid_size):
+def crea_problema(lettere_predette, grid_size, pulizia_immediata=True):
 
     # Crea il problema dallo stato iniziale letto dall'immagine: nello stato goal le D e le V diventano C.
     array_goal = [CLEAN if lettera in (DIRTY, VERY_DIRTY) else lettera for lettera in lettere_predette]
-    return SmartVacuum(lettere_predette, array_goal, grid_size), array_goal
+    return SmartVacuum(lettere_predette, array_goal, grid_size, pulizia_immediata), array_goal

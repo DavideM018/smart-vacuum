@@ -25,10 +25,17 @@ os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
 from smart_vacuum.algorithm import ALGORITMI, risolvi
 from smart_vacuum.config import LETTERE
-from smart_vacuum.problem import crea_problema, heuristic_originale
+from smart_vacuum.problem import crea_problema, heuristic_originale, heuristic_tragitto
 
 
 #################### RICERCA ####################
+
+# Versioni precedenti di A*, senza pulizia immediata: servono solo come confronto.
+A_STAR_PRECEDENTI = {
+    "A* (prima versione)": heuristic_originale,
+    "A* (seconda versione)": heuristic_tragitto,
+}
+
 
 def griglia_casuale(n, rng, pesi):
 
@@ -42,7 +49,7 @@ def statistiche_ricerca(args):
 
     rng = random.Random(args.seed)
     pesi = [args.peso_c, args.peso_d, args.peso_v, args.peso_x]
-    configurazioni = list(ALGORITMI) + ["A* (euristica originale)"]
+    configurazioni = list(ALGORITMI) + (list(A_STAR_PRECEDENTI) if args.confronta else [])
     righe_csv = []
 
     print(f"Griglie per N: {args.per_n}, limite: {args.limite_nodi} nodi espansi, pesi C/D/V/X: {pesi}\n")
@@ -56,10 +63,12 @@ def statistiche_ricerca(args):
         for k in range(args.per_n):
             celle = griglia_casuale(n, rng, pesi)
             problema, _ = crea_problema(celle, n)
+            precedente, _ = crea_problema(celle, n, pulizia_immediata=False)
             risultati = {}
             for nome in configurazioni:
-                if nome == "A* (euristica originale)":
-                    r = risolvi(problema, "A*", h=heuristic_originale(problema), limite_nodi=args.limite_nodi)
+                if nome in A_STAR_PRECEDENTI:
+                    r = risolvi(precedente, "A*", h=A_STAR_PRECEDENTI[nome](precedente),
+                                limite_nodi=args.limite_nodi)
                 else:
                     r = risolvi(problema, nome, limite_nodi=args.limite_nodi)
                 risultati[nome] = r
@@ -176,6 +185,7 @@ def main():
     p_ricerca.add_argument("--n", type=int, nargs="+", default=[3, 4, 5])
     p_ricerca.add_argument("--per-n", type=int, default=20, help="griglie casuali per ogni N")
     p_ricerca.add_argument("--limite-nodi", type=int, default=300000, help="nodi espansi massimi per esecuzione")
+    p_ricerca.add_argument("--confronta", action="store_true", help="aggiunge le versioni precedenti di A*")
     p_ricerca.add_argument("--peso-c", type=float, default=4)
     p_ricerca.add_argument("--peso-d", type=float, default=3)
     p_ricerca.add_argument("--peso-v", type=float, default=2)

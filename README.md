@@ -33,36 +33,39 @@ Each cell of the N×N grid is a room, and its letter gives the state of that roo
 
 | Algorithm | Optimal plans | Mean expanded nodes, 3×3 | Mean expanded nodes, 4×4 |
 |---|---|---|---|
-| BFS | 188 / 188 | 304 | 13,568 |
-| Uniform-cost | 188 / 188 | 313 | 13,608 |
-| Greedy best-first | 77 / 188 | 14 | 36 |
-| **A\*** | **188 / 188** | **54** | **1,137** |
-| A* with my first heuristic | 154 / 188 | 255 | 9,069 |
+| BFS | 188 / 188 | 92 | 1,741 |
+| Uniform-cost | 188 / 188 | 103 | 1,820 |
+| Greedy best-first | 103 / 188 | 12 | 24 |
+| **A\*** | **188 / 188** | **25** | **158** |
 
-BFS is optimal on these grids, but unlike uniform-cost search and A* it does not guarantee it, because actions have different costs.
-
-On the 5×5 grid shown above, A* expands 29,744 nodes and BFS 664,601, for the same optimal cost of 79.
+On the 5×5 grid shown above, A* finds the optimal plan (cost 79) after 1,593 nodes, in about 15 ms.
 
 **Vision**, on 60 generated grids with N from 3 to 8: N is correct on 60 of 60, and all 1,989 printed letters are read correctly. The three hand-drawn grids in `examples/` are also read without errors.
 
 To reproduce these numbers:
 
 ```bash
-python -m scripts.benchmark ricerca --n 3 4 --per-n 100
+python -m scripts.benchmark ricerca --n 3 4 --per-n 100 --confronta --limite-nodi 1000000
 python -m scripts.generate_grids --quante 60 --min-n 3 --max-n 8 --cartella griglie_test
 python -m scripts.benchmark immagini --cartella griglie_test
 ```
 
-### The heuristic
+### How the search got faster
 
-My first heuristic added up the distances from the robot to every dirty room. It counted the same steps more than once, so it could overestimate, and A* missed the optimal plan on 34 of the 188 grids.
+The first version treated cleaning as something to plan. It is not: every valid plan contains the same cleaning actions, so their cost is fixed. Only the order in which the robot visits the dirty rooms matters, which makes this a travelling salesman problem that ends in `F`.
 
-The current one adds two costs that no plan can avoid:
+Two changes follow from that:
 
-- **Remaining cleaning:** 3 for each `D`, 6 for each `V`.
-- **Longest forced trip:** the maximum, over all dirty rooms *d*, of `dist(robot, d) + dist(d, F)`, going around closed rooms.
+- **Clean immediately.** In a dirty room, cleaning is the only action. Moving a cleaning action to the first visit changes neither the moves nor the cost, so no optimal plan is lost, and the search skips every "pass now, clean later" variant.
+- **A stronger heuristic.** Remaining cleaning cost, plus the distance to the nearest dirty room, plus the minimum spanning tree of the dirty rooms and `F`. It never overestimates and it is consistent, so A* stays optimal.
 
-It never overestimates and it is consistent, so A* always returns an optimal plan. The tests check consistency on every reachable state of ten 3×3 grids.
+| A* version | Optimal plans | Nodes, 4×4 (mean) | Nodes, 5×5 example |
+|---|---|---|---|
+| 1. Sum of distances to all dirty rooms | 154 / 188 | 9,069 | – |
+| 2. Longest forced trip | 188 / 188 | 1,137 | 29,744 |
+| **3. Clean immediately + spanning tree** | **188 / 188** | **158** | **1,593** |
+
+The proofs are in the comments of `smart_vacuum/problem.py`. The tests compare the plans with an independent dynamic programming solution, and check consistency on every reachable state of ten 3×3 grids.
 
 ## Quick start
 
@@ -83,6 +86,17 @@ Then open <http://localhost:8000>. The page loads Three.js from a CDN, so it nee
 
 Use `--n 5` to set the grid size by hand. Without `--simula nessuno`, the plan also opens step by step in Matplotlib windows.
 
+## Project layout
+
+| Folder | Contents |
+|---|---|
+| `smart_vacuum/` | vision, search and command line |
+| `scripts/` | network training, grid generator, benchmarks |
+| `models/` | trained network |
+| `web/` | 3D simulation |
+| `examples/` | hand-drawn grids |
+| `tests/` | automated tests |
+
 ## Tests
 
 ```bash
@@ -90,11 +104,11 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-They check that every plan reaches the goal at its declared cost, that A* matches uniform-cost search, and that the example grids are read correctly.
+They check that every plan reaches the goal at its declared cost, that BFS, uniform-cost search and A* are optimal, and that the example grids are read correctly.
 
 ## Limitations
 
-- Search grows quickly with the number of dirty rooms: A* is fast up to about 5×5, larger grids can take much longer.
+- Search still grows quickly with the number of dirty rooms. In a small sample of 11 random 6×6 grids, A* expanded about 8,000 nodes on average; the command line also runs BFS and uniform-cost search, which can take much longer.
 - The network knows only the six capital letters used here.
 - The hand-drawn examples were drawn on a computer. Photos of paper grids have not been measured.
 
