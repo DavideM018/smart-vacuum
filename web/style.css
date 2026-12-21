@@ -1,0 +1,209 @@
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #c5cbca;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #1f2329;
+}
+
+#scena {
+  position: fixed;
+  inset: 0;
+  background: radial-gradient(ellipse at 42% 25%, #f3f2ed 0, #dce0dd 50%, #b1bdbc 100%);
+}
+#scena canvas { display: block; }
+#area-vista { position: fixed; inset: 46px 8px 8px 312px; pointer-events: none; }
+#vista {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+  border-radius: 12px;
+  background: #ffffffeb;
+  box-shadow: 0 3px 14px #2c382e1a;
+  font-size: 13px;
+}
+#vista label, #vista button {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 11px;
+  margin: 0;
+  border: none;
+  border-radius: 8px;
+  color: #363e44;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 600;
+}
+#vista label:hover, #vista button:hover { background: #eef1f3; }
+#vista label:has(:checked) { background: #e3ecfb; color: #225dc0; }
+#vista input { accent-color: #2f6fde; margin: 0; }
+#cartelli { position: absolute; inset: 0; pointer-events: none; }
+.etichetta {
+  --colore: #617971;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 3px;
+  border-radius: 7px;
+  background: #fffffff0;
+  box-shadow: 0 2px 6px #30231830;
+  font-size: 11px;
+  font-weight: 600;
+}
+.etichetta::before {
+  content: attr(data-stato);
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  color: white;
+  background: var(--colore);
+  font-size: 12px;
+}
+.etichetta[data-stato="S"] { --colore: #16875b; }
+.etichetta[data-stato="F"] { --colore: #306fcc; }
+.etichetta[data-stato="D"] { --colore: #a26d37; }
+.etichetta[data-stato="V"] { --colore: #6d371e; }
+.etichetta[data-stato="X"] { --colore: #424549; }
+.compatto .etichetta { font-size: 0; padding: 2px; gap: 0; }
+
+#pannello {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  width: 290px;
+  max-height: calc(100% - 32px);
+  overflow-y: auto;
+  padding: 18px 20px;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(8px);
+  border-radius: 14px;
+  box-shadow: 0 8px 30px #23322c1a;
+  scrollbar-width: thin;
+  scrollbar-color: #b7bfbe transparent;
+  font-size: 14px;
+}
+
+h1 { margin: 0; font-size: 20px; }
+h2 { margin: 18px 0 8px; font-size: 14px; text-transform: uppercase; letter-spacing: .04em; color: #5d6470; }
+.sottotitolo { margin: 4px 0 14px; color: #5d6470; }
+
+label { display: block; margin-bottom: 6px; font-weight: 600; }
+
+select {
+  width: 100%;
+  padding: 7px 8px;
+  border: 1px solid #c9ced6;
+  border-radius: 8px;
+  font: inherit;
+  background: #fff;
+}
+
+#statistiche { width: 100%; margin-top: 10px; border-collapse: collapse; }
+#statistiche td { padding: 3px 0; }
+#statistiche td:last-child { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+
+#legenda { list-style: none; margin: 0; padding: 0; }
+#legenda li { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+.pallino { width: 12px; height: 12px; border-radius: 50%; border: 1px solid rgba(0,0,0,.2); flex: none; }
+
+@media (max-width: 720px) and (orientation: portrait), (max-aspect-ratio: 4/5) {
+  #pannello {
+    display: flex;
+    flex-direction: column;
+    inset: auto 10px 10px;
+    width: auto;
+    max-height: 36%;
+    padding: 14px 18px;
+  }
+  #area-vista { inset: 56px 10px calc(36% + 15px); }
+  #vista { top: 10px; right: 50%; transform: translateX(50%); white-space: nowrap; }
+  #vista label, #vista button { padding: 8px 6px; font-size: 12px; }
+  #pannello > * { flex-shrink: 0; }
+  #pannello h2:first-of-type { display: none; }
+  #algoritmo { margin-bottom: 12px; }
+  #statistiche, #pannello h2:last-of-type, #legenda { order: 1; }
+}
+@media (max-width: 720px) and (orientation: landscape) {
+  #pannello { width: 210px; padding: 12px; left: 8px; }
+  #area-vista { left: 226px; }
+  #vista { top: 8px; right: 8px; }
+  #vista label, #vista button { font-size: 11px; padding: 6px; }
+}
+
+#avviso {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(720px, calc(100% - 32px));
+  padding: 12px 16px;
+  background: #fff4d6;
+  border: 1px solid #e7c66b;
+  border-radius: 10px;
+  font-size: 14px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.2);
+}
+#avviso code { background: rgba(0,0,0,.06); padding: 1px 5px; border-radius: 4px; }
+
+/* ---------- simulazione ---------- */
+#comandi { display: flex; gap: 6px; margin-bottom: 10px; }
+#comandi button {
+  flex: 1;
+  padding: 7px 0;
+  border: 1px solid #c9ced6;
+  border-radius: 8px;
+  background: #fff;
+  font: inherit;
+  font-size: 15px;
+  cursor: pointer;
+}
+#comandi button:hover { background: #f0f3f7; }
+#comandi button.principale { background: #2f6fde; border-color: #2f6fde; color: #fff; }
+#comandi button.principale:hover { background: #2560c6; }
+
+input[type="range"] { width: 100%; margin: 2px 0; accent-color: #2f6fde; }
+
+#stato-passo {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 6px 0 8px;
+  font-weight: 600;
+}
+#stato-passo span { color: #5d6470; font-weight: 400; white-space: nowrap; }
+
+#azioni { position: relative; display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 12px; max-height: 120px; overflow-y: auto; scrollbar-width: thin; }
+.azione {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid #d5d9e0;
+  border-radius: 6px;
+  background: #fff;
+  color: #5d6470;
+  font-size: 13px;
+  cursor: pointer;
+}
+.azione.fatta { background: #e3ecfb; border-color: #b9cdf3; color: #2f6fde; }
+.azione.attuale { background: #2f6fde; border-color: #2f6fde; color: #fff; }
+
+.riga-velocita { display: flex; justify-content: space-between; font-weight: 600; }
+.riga-velocita span { font-weight: 400; color: #5d6470; }
+
+@media (min-width: 721px) and (min-aspect-ratio: 4/5) and (max-height: 825px) {
+  #pannello { padding: 14px 18px; }
+  #statistiche td, #legenda li { padding: 1px 0; }
+  h2 { margin: 10px 0 6px; }
+  .sottotitolo { margin-bottom: 10px; }
+  #azioni { max-height: 86px; }
+}

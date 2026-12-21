@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smart Vacuum — simulazione 3D</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="scena"></div>
+  <div id="area-vista" aria-hidden="true"></div>
+  <div id="vista" role="group" aria-label="Vista della casa">
+    <button id="panoramica" title="Ripristina l’inquadratura della casa">Panoramica</button>
+    <label title="Segui il robot con la telecamera"><input id="segui" type="checkbox">Segui il robot</label>
+    <label title="Mostra lettere e nomi delle stanze"><input id="mostra-lettere" type="checkbox">Etichette</label>
+  </div>
+
+  <aside id="pannello">
+    <h1>Smart Vacuum</h1>
+    <p id="info-griglia" class="sottotitolo">Caricamento…</p>
+
+    <label for="algoritmo">Piano da mostrare</label>
+    <select id="algoritmo"></select>
+    <table id="statistiche"></table>
+
+    <h2>Simulazione</h2>
+    <div id="comandi">
+      <button id="ricomincia" title="Ricomincia">⏮</button>
+      <button id="indietro" title="Passo indietro (←)">◀</button>
+      <button id="play" class="principale" title="Avvia (spazio)">▶</button>
+      <button id="avanti" title="Passo avanti (→)">▶|</button>
+    </div>
+    <input type="range" id="avanzamento" min="0" max="1" value="0" step="1" aria-label="Passo">
+    <p id="stato-passo"></p>
+    <div id="azioni"></div>
+    <label for="velocita" class="riga-velocita">Velocità <span id="valore-velocita">1×</span></label>
+    <input type="range" id="velocita" min="0.25" max="4" step="0.25" value="1">
+
+    <h2>Legenda</h2>
+    <ul id="legenda">
+      <li><span class="pallino" style="background:#3fb37f"></span><b>S</b> base di ricarica (partenza)</li>
+      <li><span class="pallino" style="background:#4f8fe6"></span><b>F</b> punto di arrivo</li>
+      <li><span class="pallino" style="background:#e8e2d6"></span><b>C</b> stanza pulita</li>
+      <li><span class="pallino" style="background:#a07850"></span><b>D</b> stanza sporca</li>
+      <li><span class="pallino" style="background:#5b3a1e"></span><b>V</b> stanza molto sporca</li>
+      <li><span class="pallino" style="background:#555"></span><b>X</b> stanza chiusa</li>
+    </ul>
+
+  </aside>
+
+  <div id="avviso" hidden></div>
+
+  <script type="module" src="main.js"></script>
+</body>
+</html>

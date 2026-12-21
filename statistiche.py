@@ -1,0 +1,199 @@
+"""
+Statistiche per la relazione.
+
+1) Prestazioni della ricerca su griglie casuali di dimensione crescente:
+       python statistiche.py ricerca --n 3 4 5 --per-n 20 --limite-nodi 300000
+   Per ogni N e ogni algoritmo riporta problemi risolti, senza soluzione, oltre il limite,
+   quante volte il costo è ottimo, costo medio, nodi espansi e tempo.
+   Il dettaglio di ogni esecuzione va in statistiche_ricerca.csv.
+
+2) Classificazione delle lettere ed estrazione degli stati dalle immagini:
+       python statistiche.py immagini --cartella griglie_test
+   La cartella deve contenere etichette.csv con righe "file;N;lettere" (vedi genera_griglie.py).
+   Riporta N rilevato correttamente, accuratezza per lettera, matrice di confusione e
+   griglie lette senza errori. Il dettaglio va in statistiche_immagini.csv.
+"""
+
+import argparse
+import csv
+import os
+import random
+import statistics
+from collections import Counter
+
+os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
+
+from algorithm import ALGORITMI, risolvi
+from config import LETTERE
+from problem import crea_problema, heuristic_originale
+
+
+#################### RICERCA ####################
+
+def griglia_casuale(n, rng, pesi):
+
+    # Una S, una F e le altre stanze estratte con i pesi indicati per C, D, V, X.
+    celle = rng.choices("CDVX", weights=pesi, k=n * n - 2) + ["S", "F"]
+    rng.shuffle(celle)
+    return celle
+
+
+def statistiche_ricerca(args):
+
+    rng = random.Random(args.seed)
+    pesi = [args.peso_c, args.peso_d, args.peso_v, args.peso_x]
+    configurazioni = list(ALGORITMI) + ["A* (euristica originale)"]
+    righe_csv = []
+
+    print(f"Griglie per N: {args.per_n}, limite: {args.limite_nodi} nodi espansi, pesi C/D/V/X: {pesi}\n")
+    intestazione = (f"{'N':>3} {'Algoritmo':<26}{'Risolti':>8}{'Senza sol.':>11}{'Oltre lim.':>11}"
+                    f"{'Ottimi':>8}{'Costo medio':>13}{'Nodi medi':>12}{'Tempo medio (s)':>17}")
+    print(intestazione)
+    print("-" * len(intestazione))
+
+    for n in args.n:
+        esecuzioni = {nome: [] for nome in configurazioni}
+        for k in range(args.per_n):
+            celle = griglia_casuale(n, rng, pesi)
+            problema, _ = crea_problema(celle, n)
+            risultati = {}
+            for nome in configurazioni:
+                if nome == "A* (euristica originale)":
+                    r = risolvi(problema, "A*", h=heuristic_originale(problema), limite_nodi=args.limite_nodi)
+                else:
+                    r = risolvi(problema, nome, limite_nodi=args.limite_nodi)
+                risultati[nome] = r
+
+            # Costo ottimo: quello di UCS o A* (entrambi ottimi), se almeno uno ha finito
+            ottimi = [risultati[a]["costo"] for a in ("UCS", "A*") if risultati[a]["esito"] == "risolto"]
+            costo_ottimo = min(ottimi) if ottimi else None
+
+            for nome, r in risultati.items():
+                r["ottimo"] = r["costo"] is not None and r["costo"] == costo_ottimo
+                esecuzioni[nome].append(r)
+                righe_csv.append({
+                    "N": n, "griglia": "".join(celle), "algoritmo": nome, "esito": r["esito"],
+                    "costo": r["costo"], "costo_ottimo": costo_ottimo, "ottimo": r["ottimo"],
+                    "nodi_espansi": r["nodi_espansi"], "stati_generati": r["stati_generati"],
+                    "tempo_s": round(r["tempo"], 6),
+                    "stanze_sporche": sum(c in "DV" for c in celle),
+                })
+
+        for nome in configurazioni:
+            rs = esecuzioni[nome]
+            risolti = [r for r in rs if r["esito"] == "risolto"]
+            conta = Counter(r["esito"] for r in rs)
+            costo = statistics.mean(r["costo"] for r in risolti) if risolti else float("nan")
+            nodi = statistics.mean(r["nodi_espansi"] for r in risolti) if risolti else float("nan")
+            tempo = statistics.mean(r["tempo"] for r in risolti) if risolti else float("nan")
+            print(f"{n:>3} {nome:<26}{conta['risolto']:>8}{conta['senza soluzione']:>11}"
+                  f"{conta['limite raggiunto']:>11}{sum(r['ottimo'] for r in rs):>8}"
+                  f"{costo:>13.1f}{nodi:>12.0f}{tempo:>17.4f}")
+        print()
+
+    with open(args.csv, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(righe_csv[0]), delimiter=";")
+        writer.writeheader()
+        writer.writerows(righe_csv)
+    print(f"Dettaglio salvato in {args.csv}")
+
+
+#################### IMMAGINI ####################
+
+def statistiche_immagini(args):
+
+    import cv2 as cv
+    from keras import models
+    from image_processing import leggi_griglia
+
+    model = models.load_model(args.modello, compile=False)
+    percorso_etichette = os.path.join(args.cartella, "etichette.csv")
+    with open(percorso_etichette, encoding="utf-8") as f:
+        voci = [riga.strip().split(";") for riga in f if riga.strip()]
+
+    confusione = Counter()
+    n_corretti = griglie_perfette = errori_rilevamento = 0
+    righe_csv = []
+
+    for nome_file, n_vero, lettere_vere in voci:
+        n_vero = int(n_vero)
+        image = cv.imread(os.path.join(args.cartella, nome_file))
+        riga = {"file": nome_file, "N_vero": n_vero, "N_rilevato": None, "lettere_vere": lettere_vere,
+                "lettere_lette": None, "errori_lettere": None, "correzioni_SF": None}
+        try:
+            # Prima provo con N rilevato automaticamente; se è sbagliato valuto comunque le
+            # lettere con N corretto, per separare gli errori su N da quelli della rete.
+            lettura = leggi_griglia(model, image)
+            riga["N_rilevato"] = lettura["n"]
+            if lettura["n"] == n_vero:
+                n_corretti += 1
+            else:
+                lettura = leggi_griglia(model, image, n_vero)
+        except (ValueError, cv.error) as errore:
+            errori_rilevamento += 1
+            print(f"{nome_file}: {errore}")
+            righe_csv.append(riga)
+            continue
+
+        lette = "".join(lettura["lettere"])
+        for vera, letta in zip(lettere_vere, lette):
+            confusione[(vera, letta)] += 1
+        errori = sum(a != b for a, b in zip(lettere_vere, lette))
+        griglie_perfette += errori == 0
+        riga.update(lettere_lette=lette, errori_lettere=errori, correzioni_SF=len(lettura["correzioni"]))
+        righe_csv.append(riga)
+
+    totale = len(voci)
+    totale_celle = sum(confusione.values())
+    corrette = sum(v for (a, b), v in confusione.items() if a == b)
+    print(f"Immagini: {totale}")
+    print(f"Griglia non rilevata: {errori_rilevamento}")
+    print(f"N rilevato correttamente: {n_corretti}/{totale} ({n_corretti / totale:.1%})")
+    if totale_celle:
+        print(f"Lettere riconosciute: {corrette}/{totale_celle} ({corrette / totale_celle:.1%})")
+    print(f"Griglie lette senza errori: {griglie_perfette}/{totale} ({griglie_perfette / totale:.1%})")
+
+    print("\nMatrice di confusione (righe = lettera vera, colonne = lettera letta)")
+    print("     " + "".join(f"{l:>6}" for l in LETTERE) + "  accuratezza")
+    for vera in LETTERE:
+        riga_conf = [confusione[(vera, letta)] for letta in LETTERE]
+        somma = sum(riga_conf)
+        acc = f"{confusione[(vera, vera)] / somma:.1%}" if somma else "-"
+        print(f"  {vera}  " + "".join(f"{v:>6}" for v in riga_conf) + f"  {acc:>10}")
+
+    with open(args.csv, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=list(righe_csv[0]), delimiter=";")
+        writer.writeheader()
+        writer.writerows(righe_csv)
+    print(f"\nDettaglio salvato in {args.csv}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Statistiche per la relazione di Smart Vacuum")
+    sotto = parser.add_subparsers(dest="comando", required=True)
+
+    p_ricerca = sotto.add_parser("ricerca", help="prestazioni degli algoritmi di ricerca")
+    p_ricerca.add_argument("--n", type=int, nargs="+", default=[3, 4, 5])
+    p_ricerca.add_argument("--per-n", type=int, default=20, help="griglie casuali per ogni N")
+    p_ricerca.add_argument("--limite-nodi", type=int, default=300000, help="nodi espansi massimi per esecuzione")
+    p_ricerca.add_argument("--peso-c", type=float, default=4)
+    p_ricerca.add_argument("--peso-d", type=float, default=3)
+    p_ricerca.add_argument("--peso-v", type=float, default=2)
+    p_ricerca.add_argument("--peso-x", type=float, default=1.5)
+    p_ricerca.add_argument("--seed", type=int, default=0)
+    p_ricerca.add_argument("--csv", default="statistiche_ricerca.csv")
+
+    p_immagini = sotto.add_parser("immagini", help="classificazione ed estrazione degli stati")
+    p_immagini.add_argument("--cartella", required=True, help="cartella con le immagini ed etichette.csv")
+    p_immagini.add_argument("--modello", default="smart_vacuum.keras")
+    p_immagini.add_argument("--csv", default="statistiche_immagini.csv")
+
+    args = parser.parse_args()
+    if args.comando == "ricerca":
+        statistiche_ricerca(args)
+    else:
+        statistiche_immagini(args)
+
+
+if __name__ == "__main__":
+    main()

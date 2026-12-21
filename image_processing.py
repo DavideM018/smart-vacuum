@@ -1,0 +1,293 @@
+import cv2 as cv
+import numpy as np
+
+from config import LETTERE, START, FINISH
+
+# Lato in pixel dell'immagine raddrizzata della griglia (indipendente da N)
+LATO_GRIGLIA = 900
+
+
+#################### RILEVAMENTO DELLA GRIGLIA ####################
+
+def binarizza(gray):
+
+    # Inchiostro bianco su sfondo nero. La soglia adattiva regge illuminazione non uniforme
+    # (foto, scansioni), dove una soglia fissa sbaglierebbe.
+    blurred = cv.GaussianBlur(gray, (5, 5), 0)
+    blocco = max(15, (min(gray.shape[:2]) // 20) | 1)  # dimensione del blocco: dispari
+    return cv.adaptiveThreshold(blurred, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C,
+                                cv.THRESH_BINARY_INV, blocco, 10)
+
+
+def ordina_vertici(points):
+
+    # Ordina i 4 vertici: alto-sinistra, alto-destra, basso-destra, basso-sinistra.
+    s = points.sum(axis=1)
+    diff = np.diff(points, axis=1).ravel()
+    return np.array([points[np.argmin(s)], points[np.argmin(diff)],
+                     points[np.argmax(s)], points[np.argmax(diff)]], dtype="float32")
+
+
+def detect_grid(image):
+
+    # Rileva il bordo esterno della griglia e la raddrizza in un quadrato LATO_GRIGLIA x LATO_GRIGLIA.
+    # Arguments:
+    #     image: Immagine originale (BGR).
+    # Returns:
+    #     warped: Immagine della griglia raddrizzata (BGR).
+
+    gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
+    thresh = binarizza(gray)
+
+    contours, _ = cv.findContours(thresh, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        raise ValueError("Griglia non rilevata: nell'immagine non c'è nessun contorno.")
+    largest_contour = max(contours, key=cv.contourArea)
+
+    # Approssimo il contorno con un quadrilatero; se il bordo è disegnato a mano provo tolleranze crescenti.
+    perimetro = cv.arcLength(largest_contour, True)
+    approx = None
+    for tolleranza in (0.02, 0.03, 0.04, 0.05):
+        candidato = cv.approxPolyDP(largest_contour, tolleranza * perimetro, True)
+        if len(candidato) == 4:
+            approx = candidato
+            break
+    if approx is None:
+        raise ValueError("Griglia non rilevata: il contorno più grande non è un quadrilatero.")
+
+    ordered_points = ordina_vertici(approx.reshape(4, 2).astype("float32"))
+    lato = LATO_GRIGLIA
+    dst = np.array([[0, 0], [lato - 1, 0], [lato - 1, lato - 1], [0, lato - 1]], dtype="float32")
+    matrix = cv.getPerspectiveTransform(ordered_points, dst)
+    return cv.warpPerspective(image, matrix, (lato, lato))
+
+
+#################### RILEVAMENTO DI N E DELLE LINEE ####################
+
+def _posizioni_linee(maschera, asse):
+
+    # Trova le linee (orizzontali se asse=1, verticali se asse=0) come gruppi di righe/colonne
+    # in cui la maschera delle linee copre più di metà del lato.
+    # Returns: lista di (inizio, fine) di ogni linea, in pixel.
+    copertura = (maschera > 0).sum(axis=asse)
+    sopra = copertura > 0.5 * maschera.shape[asse]
+    linee, inizio = [], None
+    for i, attivo in enumerate(sopra):
+        if attivo and inizio is None:
+            inizio = i
+        elif not attivo and inizio is not None:
+            linee.append((inizio, i - 1))
+            inizio = None
+    if inizio is not None:
+        linee.append((inizio, len(sopra) - 1))
+    return linee
+
+
+def _completa_bordi(linee, lato):
+
+    # Il raddrizzamento può tagliare il bordo esterno: se manca, lo aggiungo.
+    margine = lato // 40
+    if not linee or linee[0][0] > margine:
+        linee = [(0, 0)] + linee
+    if linee[-1][1] < lato - 1 - margine:
+        linee = linee + [(lato - 1, lato - 1)]
+    return linee
+
+
+def _regolare(linee, lato):
+
+    # Le linee di una griglia N x N sono equidistanti: scarto i rilevamenti con spaziatura molto irregolare.
+    centri = [(a + b) / 2 for a, b in linee]
+    passi = np.diff(centri)
+    return len(passi) > 0 and passi.min() > 0.6 * lato / len(passi) and passi.max() < 1.4 * lato / len(passi)
+
+
+def detect_lines(warped):
+
+    # Rileva le linee interne della griglia raddrizzata, e quindi N.
+    # Arguments:
+    #     warped: Immagine della griglia raddrizzata.
+    # Returns:
+    #     n: Dimensione della griglia.
+    #     righe, colonne: liste di (inizio, fine) in pixel delle N+1 linee orizzontali e verticali.
+
+    gray = cv.cvtColor(warped, cv.COLOR_BGR2GRAY)
+    lato = gray.shape[0]
+    thresh = binarizza(gray)
+
+    # Apertura morfologica con elementi lunghi e sottili: restano solo i tratti lunghi (le linee),
+    # le lettere spariscono. Una lieve dilatazione unisce linee disegnate a mano non perfettamente dritte.
+    lunghezza = lato // 8
+    orizzontali = cv.morphologyEx(thresh, cv.MORPH_OPEN, cv.getStructuringElement(cv.MORPH_RECT, (lunghezza, 1)))
+    verticali = cv.morphologyEx(thresh, cv.MORPH_OPEN, cv.getStructuringElement(cv.MORPH_RECT, (1, lunghezza)))
+    orizzontali = cv.dilate(orizzontali, cv.getStructuringElement(cv.MORPH_RECT, (1, 7)))
+    verticali = cv.dilate(verticali, cv.getStructuringElement(cv.MORPH_RECT, (7, 1)))
+
+    righe = _completa_bordi(_posizioni_linee(orizzontali, 1), lato)
+    colonne = _completa_bordi(_posizioni_linee(verticali, 0), lato)
+
+    n_righe, n_colonne = len(righe) - 1, len(colonne) - 1
+    if n_righe != n_colonne or n_righe < 1:
+        raise ValueError(f"N non rilevato: trovate {n_righe} righe e {n_colonne} colonne. "
+                         f"Indica N a mano con --n.")
+    if not (_regolare(righe, lato) and _regolare(colonne, lato)):
+        raise ValueError("N non rilevato: le linee trovate non sono equidistanti. Indica N a mano con --n.")
+    return n_righe, righe, colonne
+
+
+def linee_uniformi(n, lato=LATO_GRIGLIA):
+
+    # Linee equidistanti, per quando N è indicato a mano.
+    passo = lato / n
+    return [(round(k * passo), round(k * passo)) for k in range(n + 1)]
+
+
+def split_grid(image, righe, colonne):
+
+    # Divide la griglia raddrizzata nelle celle delimitate dalle linee rilevate (lette riga per riga).
+    # Arguments:
+    #     image: Immagine della griglia raddrizzata.
+    #     righe, colonne: linee restituite da detect_lines (o linee_uniformi).
+    # Returns:
+    #     cells: Lista di immagini, una per cella.
+
+    cells = []
+    for (_, y1), (y2, _) in zip(righe[:-1], righe[1:]):
+        for (_, x1), (x2, _) in zip(colonne[:-1], colonne[1:]):
+            cells.append(image[y1 + 1:y2, x1 + 1:x2])
+    return cells
+
+
+#################### PREPARAZIONE DELLE CELLE ####################
+
+def prepara_cella(cell_image, ritaglio=0.06, lato_lettera=20, spessore=0.06):
+
+    # Prepara la cella nello stesso formato delle immagini EMNIST con cui è addestrata la rete:
+    # lettera bianca su fondo nero, inscritta in un riquadro 20 x 20, centrata (per baricentro)
+    # in un'immagine 28 x 28, con tratto abbastanza spesso.
+    # Così la rete riconosce anche lettere stampate (livello L1), piccole o non centrate.
+    # Arguments:
+    #     cell_image: Cella BGR.
+    #     ritaglio: frazione da togliere su ogni lato, dove possono restare pezzi delle linee.
+    #     lato_lettera: lato del riquadro in cui viene inscritta la lettera (20 in EMNIST).
+    #     spessore: ispessimento del tratto, in proporzione alla dimensione della lettera.
+    # Returns:
+    #     array (28, 28, 1) con valori in [0, 1]. Tutto nero se la cella è vuota.
+
+    gray = cv.cvtColor(cell_image, cv.COLOR_BGR2GRAY)
+    h, w = gray.shape
+    gray = gray[int(ritaglio * h):h - int(ritaglio * h), int(ritaglio * w):w - int(ritaglio * w)]
+
+    # Binarizzazione con soglia di Otsu (calcolata sulla singola cella)
+    _, binaria = cv.threshold(cv.GaussianBlur(gray, (3, 3), 0), 0, 255,
+                              cv.THRESH_BINARY_INV + cv.THRESH_OTSU)
+
+    # Tengo solo le componenti che fanno parte della lettera: scarto i puntini e i residui
+    # delle linee della griglia (componenti lunghe che toccano il bordo della cella)
+    H, W = binaria.shape
+    numero, etichette, statistiche, _ = cv.connectedComponentsWithStats(binaria)
+    lettera = np.zeros_like(binaria)
+    for i in range(1, numero):
+        x, y, larghezza, altezza, area = statistiche[i]
+        tocca_bordo = x == 0 or y == 0 or x + larghezza >= W or y + altezza >= H
+        if area < 0.001 * H * W:
+            continue
+        if tocca_bordo and (larghezza > 0.6 * W or altezza > 0.6 * H or area < 0.002 * H * W):
+            continue
+        lettera[etichette == i] = 255
+
+    ys, xs = np.nonzero(lettera)
+    if len(xs) == 0:
+        return np.zeros((28, 28, 1))
+
+    # Ritaglio sulla lettera e ispessimento del tratto
+    lettera = lettera[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
+    dimensione = max(lettera.shape)
+    if spessore:
+        k = max(1, round(dimensione * spessore))
+        lettera = cv.dilate(lettera, cv.getStructuringElement(cv.MORPH_ELLIPSE, (k, k)))
+
+    # Inscrivo la lettera in un quadrato (mantenendo le proporzioni) e la riduco a lato_lettera
+    dimensione = max(lettera.shape) + 2
+    quadrato = np.zeros((dimensione, dimensione), np.uint8)
+    oy, ox = (dimensione - lettera.shape[0]) // 2, (dimensione - lettera.shape[1]) // 2
+    quadrato[oy:oy + lettera.shape[0], ox:ox + lettera.shape[1]] = lettera
+    piccola = cv.resize(quadrato, (lato_lettera, lato_lettera), interpolation=cv.INTER_AREA)
+
+    # Centro per baricentro in 28 x 28
+    risultato = np.zeros((28, 28), np.uint8)
+    o = (28 - lato_lettera) // 2
+    risultato[o:o + lato_lettera, o:o + lato_lettera] = piccola
+    momenti = cv.moments(risultato)
+    if momenti["m00"] > 0:
+        cx, cy = momenti["m10"] / momenti["m00"], momenti["m01"] / momenti["m00"]
+        risultato = cv.warpAffine(risultato, np.float32([[1, 0, 14 - cx], [0, 1, 14 - cy]]), (28, 28))
+    risultato = cv.GaussianBlur(risultato, (3, 3), 0)
+
+    return (risultato / 255.0)[..., np.newaxis]
+
+
+#################### RICONOSCIMENTO ####################
+
+def recognize_letters(model, cells):
+
+    # Riconosce tutte le celle con un'unica chiamata alla rete.
+    # Returns:
+    #     lettere: lista delle lettere riconosciute.
+    #     probabilita: matrice (numero celle x 6) con le probabilità della softmax.
+
+    batch = np.stack([prepara_cella(cell) for cell in cells])
+    probabilita = model.predict(batch, verbose=0)
+    lettere = [LETTERE[i] for i in probabilita.argmax(axis=1)]
+    return lettere, probabilita
+
+
+def correggi_start_finish(lettere, probabilita):
+
+    # Vincolo del dominio: esattamente una S e una F.
+    # Se la rete ne trova più di una (o nessuna), assegno S e F alle celle con la probabilità più alta
+    # e alle altre do la lettera più probabile tra quelle rimanenti.
+    # Returns:
+    #     lettere corrette e lista delle correzioni fatte (indice, prima, dopo).
+
+    lettere = list(lettere)
+    correzioni = []
+    indice = {lettera: k for k, lettera in enumerate(LETTERE)}
+    assegnate = set()
+
+    for speciale in (START, FINISH):
+        candidate = [i for i in np.argsort(-probabilita[:, indice[speciale]]) if i not in assegnate]
+        scelta = candidate[0]
+        assegnate.add(scelta)
+        if lettere[scelta] != speciale:
+            correzioni.append((scelta, lettere[scelta], speciale))
+            lettere[scelta] = speciale
+
+    for i, lettera in enumerate(lettere):
+        if lettera in (START, FINISH) and i not in assegnate:
+            ordine = [LETTERE[k] for k in np.argsort(-probabilita[i]) if LETTERE[k] not in (START, FINISH)]
+            correzioni.append((i, lettera, ordine[0]))
+            lettere[i] = ordine[0]
+
+    return lettere, correzioni
+
+
+def leggi_griglia(model, image, n=None):
+
+    # Pipeline completa: rileva la griglia, trova N (se non indicato), divide le celle e riconosce le lettere.
+    # Arguments:
+    #     model: rete addestrata.
+    #     image: immagine BGR.
+    #     n: dimensione della griglia; se None viene rilevata automaticamente.
+    # Returns: dizionario con n, lettere, probabilità, correzioni S/F e immagine raddrizzata.
+
+    warped = detect_grid(image)
+    if n is None:
+        n, righe, colonne = detect_lines(warped)
+    else:
+        righe, colonne = linee_uniformi(n, warped.shape[0]), linee_uniformi(n, warped.shape[1])
+    cells = split_grid(warped, righe, colonne)
+    lettere, probabilita = recognize_letters(model, cells)
+    lettere, correzioni = correggi_start_finish(lettere, probabilita)
+    return {"n": n, "lettere": lettere, "probabilita": probabilita,
+            "correzioni": correzioni, "warped": warped}
