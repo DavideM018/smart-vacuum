@@ -22,10 +22,11 @@ Each cell of the N×N grid is a room, and its letter gives the state of that roo
 | `V` | very dirty (two cleaning actions) |
 | `X` | closed |
 
-1. **Computer vision** (`smart_vacuum/image_processing.py`): OpenCV finds the grid, corrects its perspective and detects N from the grid lines.
+1. **Computer vision** (`smart_vacuum/image_processing.py`): OpenCV finds the grid, corrects its perspective and detects N from the grid lines. Every quadrilateral in the image is a candidate, and the largest one divided by evenly spaced lines wins, so the edge of a sheet of paper on a dark table is not mistaken for the grid.
 2. **Letter recognition** (`scripts/train_model.py`): a small Keras CNN, trained on six letters of the EMNIST dataset, reads all cells in one call. If it finds two `S` or no `F`, the most likely cells win.
-3. **Search** (`smart_vacuum/problem.py`, `smart_vacuum/algorithm.py`): BFS, uniform-cost search, greedy best-first and A* look for a plan. A move costs 1, a cleaning action costs 3.
-4. **Simulation** (`web/`): the plan is exported to JSON and played in a Three.js scene.
+3. **Knowing when it doesn't know**: an empty cell is reported as empty instead of being guessed, and a letter read with less than 70% confidence stops the program. It shows its best guesses and asks for a fix (see [Correcting a reading](#correcting-a-reading)).
+4. **Search** (`smart_vacuum/problem.py`, `smart_vacuum/algorithm.py`): BFS, uniform-cost search, greedy best-first and A* look for a plan. A move costs 1, a cleaning action costs 3.
+5. **Simulation** (`web/`): the plan is exported to JSON and played in a Three.js scene.
 
 ## Results
 
@@ -42,12 +43,16 @@ On the 5×5 grid shown above, A* finds the optimal plan (cost 79) after 1,593 no
 
 **Vision**, on 60 generated grids with N from 3 to 8: N is correct on 60 of 60, and all 1,989 printed letters are read correctly. The three hand-drawn grids in `examples/` are also read without errors.
 
+On 100 simulated photos of a printed sheet on a dark table (perspective, uneven light, shadows, noise and JPEG compression, N from 3 to 8), N is correct on 100 of 100 and all 3,201 letters are read correctly. The previous version found the grid in 3 of 30 such photos, because it took the edge of the sheet for the grid.
+
 To reproduce these numbers:
 
 ```bash
 python -m scripts.benchmark ricerca --n 3 4 --per-n 100 --confronta --limite-nodi 1000000
 python -m scripts.generate_grids --quante 60 --min-n 3 --max-n 8 --cartella griglie_test
 python -m scripts.benchmark immagini --cartella griglie_test
+python -m scripts.generate_grids --foto --quante 100 --min-n 3 --max-n 8 --cartella foto_test
+python -m scripts.benchmark immagini --cartella foto_test
 ```
 
 ### How the search got faster
@@ -86,6 +91,18 @@ Then open <http://localhost:8000>. The page loads Three.js from a CDN, so it nee
 
 Use `--n 5` to set the grid size by hand. Without `--simula nessuno`, the plan also opens step by step in Matplotlib windows.
 
+### Correcting a reading
+
+If a cell is empty or the network is not sure, the program stops before planning:
+
+```
+Non sono sicuro di queste celle:
+   riga 2, colonna 1: forse X (55%) o D (40%)
+Indica la lettera giusta con --correggi, ad esempio --correggi 2,1=X, oppure usa --accetta-incerte per tenere la lettera più probabile.
+```
+
+Fix it with `--correggi ROW,COLUMN=LETTER` (counting from 1, repeatable), or keep the best guesses with `--accetta-incerte`. Empty cells always need `--correggi`.
+
 ## Project layout
 
 | Folder | Contents |
@@ -104,13 +121,14 @@ pip install -r requirements-dev.txt
 pytest
 ```
 
-They check that every plan reaches the goal at its declared cost, that BFS, uniform-cost search and A* are optimal, and that the example grids are read correctly.
+They check that every plan reaches the goal at its declared cost, that BFS, uniform-cost search and A* are optimal, that the example grids and simulated photos are read correctly, that empty and uncertain cells stop the program, and that the training script refuses to save a model that fails its checks.
 
 ## Limitations
 
 - Search still grows quickly with the number of dirty rooms. In a small sample of 11 random 6×6 grids, A* expanded about 8,000 nodes on average; the command line also runs BFS and uniform-cost search, which can take much longer.
-- The network knows only the six capital letters used here.
-- The hand-drawn examples were drawn on a computer. Photos of paper grids have not been measured.
+- The network knows only the six capital letters used here, and a softmax is not a reliable detector of other letters: in a test with 19 other capital letters, about two thirds were read as one of the six with at least 70% confidence, so they were not flagged.
+- The photos in the results are simulated. Real photos of hand-drawn grids have not been measured yet.
+- The rule that trusts a low-confidence `S` or `F` when no other cell comes close was tuned on the same simulated photos it is measured on.
 
 ## Background
 
@@ -122,5 +140,5 @@ My code is released under the [MIT License](LICENSE).
 
 - `smart_vacuum/aima_search.py` is adapted from [aima-python](https://github.com/aimacode/aima-python), MIT ([license](licenses/AIMA.txt)).
 - Floor textures in `web/materiali/` are from [Poly Haven](https://polyhaven.com), CC0.
-- The network was trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset). The dataset is not included; to retrain, install `requirements-train.txt` and run `python scripts/train_model.py`.
+- The network was trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset). The dataset is not included; to retrain, install `requirements-train.txt` and run `python -m scripts.train_model`. Training uses a fixed seed, and the new model replaces the old one only if it reaches 97% accuracy on the test set, gives the same predictions after being reloaded from disk, and reads the three example grids correctly.
 - 3D rendering uses [Three.js](https://threejs.org), MIT.

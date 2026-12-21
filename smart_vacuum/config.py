@@ -6,6 +6,7 @@ CLEAN = "C"         # Stanza pulita
 DIRTY = "D"         # Stanza sporca
 VERY_DIRTY = "V"    # Stanza molto sporca
 OBSTACLE = "X"      # Stanza inaccessibile
+VUOTA = "?"         # Cella in cui non è scritto niente (non è una stanza valida)
 
 # Lettere riconosciute dalla rete, nell'ordine delle sue uscite
 LETTERE = ['C', 'D', 'F', 'S', 'V', 'X']

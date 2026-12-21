@@ -6,6 +6,7 @@ Esempi:
     python -m smart_vacuum examples/griglia3.jpg
     python -m smart_vacuum examples/griglia3.jpg --n 5    # N indicato a mano
     python -m smart_vacuum examples/griglia2.jpg --simula tutti
+    python -m smart_vacuum foto.jpg --correggi 2,3=D      # corregge a mano la cella in riga 2, colonna 3
 """
 
 import argparse
@@ -19,18 +20,52 @@ import cv2 as cv
 from keras import models
 
 from .algorithm import ALGORITMI, risolvi, show_solution
-from .config import START, COSTO_MOVIMENTO, COSTO_PULIZIA
+from .config import START, FINISH, LETTERE, VUOTA, COSTO_MOVIMENTO, COSTO_PULIZIA
 from .image_processing import leggi_griglia
 from .problem import crea_problema, coordinate, find_position
 
 RADICE = Path(__file__).resolve().parent.parent  # cartella del progetto
 
-SOGLIA_CONFIDENZA = 0.6  # sotto questa probabilità la lettera viene segnalata come incerta
-
 
 def stampa_griglia(lettere, n):
     for riga in range(n):
         print("   " + " ".join(lettere[riga * n:(riga + 1) * n]))
+
+
+def correzione(testo):
+
+    # Interpreta "riga,colonna=LETTERA" (numerate da 1), per l'opzione --correggi.
+    try:
+        posizione, lettera = testo.split("=")
+        riga, colonna = (int(x) for x in posizione.split(","))
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{testo}' non è nella forma riga,colonna=LETTERA (es. 2,3=D)")
+    lettera = lettera.strip().upper()
+    if lettera not in LETTERE:
+        raise argparse.ArgumentTypeError(f"'{lettera}' non è una lettera valida ({', '.join(LETTERE)})")
+    return riga, colonna, lettera
+
+
+def applica_correzioni(lettere, n, correzioni):
+
+    # Sostituisce le lettere indicate dall'utente. Returns: lettere corrette e insieme degli indici toccati.
+    lettere = list(lettere)
+    toccate = set()
+    for riga, colonna, lettera in correzioni:
+        if not (1 <= riga <= n and 1 <= colonna <= n):
+            raise SystemExit(f"--correggi {riga},{colonna}: la griglia è {n}x{n}.")
+        indice = (riga - 1) * n + (colonna - 1)
+        lettere[indice] = lettera
+        toccate.add(indice)
+    return lettere, toccate
+
+
+def descrivi_incerta(cella, n):
+    riga, colonna = coordinate(cella["indice"], n)
+    if cella["lettera"] == VUOTA:
+        return f"   riga {riga}, colonna {colonna}: vuota"
+    ipotesi = " o ".join(f"{lettera} ({p:.0%})" for lettera, p in cella["alternative"])
+    return f"   riga {riga}, colonna {colonna}: forse {ipotesi}"
 
 
 def esporta_json(percorso, immagine, n, lettere, lettura, risultati):
@@ -70,6 +105,10 @@ def main():
     parser.add_argument("--modello", default=str(RADICE / "models" / "smart_vacuum.keras"), help="file del modello addestrato")
     parser.add_argument("--simula", default="A*", choices=list(ALGORITMI) + ["tutti", "nessuno"],
                         help="piano da simulare (default: A*)")
+    parser.add_argument("--correggi", type=correzione, action="append", default=[], metavar="R,C=L",
+                        help="corregge la lettera in riga R, colonna C (da 1); si può ripetere")
+    parser.add_argument("--accetta-incerte", action="store_true",
+                        help="prosegue con la lettera più probabile anche dove la lettura è incerta")
     parser.add_argument("--esporta", default=None, metavar="FILE",
                         help="salva griglia e piani in un JSON per la grafica web (es. web/simulazione.json)")
     args = parser.parse_args()
@@ -94,12 +133,33 @@ def main():
         riga, colonna = coordinate(indice, n)
         print(f"Correzione: cella ({riga},{colonna}) letta come {prima}, assegnata a {dopo} "
               f"(serve esattamente una S e una F)")
-    probabilita_max = lettura["probabilita"].max(axis=1)
-    for indice, p in enumerate(probabilita_max):
-        if p < SOGLIA_CONFIDENZA:
-            riga, colonna = coordinate(indice, n)
-            print(f"Attenzione: cella ({riga},{colonna}) riconosciuta come {lettere[indice]} "
-                  f"con bassa confidenza ({p:.0%})")
+
+    # Correzioni dell'utente, poi controllo delle celle di cui la rete "non è sicura"
+    lettere, corrette = applica_correzioni(lettere, n, args.correggi)
+    if corrette:
+        print("\nGriglia dopo le correzioni indicate:")
+        stampa_griglia(lettere, n)
+    incerte = [c for c in lettura["incerte"] if c["indice"] not in corrette]
+    vuote = [c for c in incerte if c["lettera"] == VUOTA]
+    if incerte and (vuote or not args.accetta_incerte):
+        print("\nNon sono sicuro di queste celle:")
+        for cella in incerte:
+            print(descrivi_incerta(cella, n))
+        esempio = incerte[0]
+        riga, colonna = coordinate(esempio["indice"], n)
+        suggerita = esempio["alternative"][0][0] if esempio["alternative"] else "C"
+        consiglio = (f"Indica la lettera giusta con --correggi, ad esempio --correggi {riga},{colonna}={suggerita}")
+        if not vuote:
+            consiglio += ", oppure usa --accetta-incerte per tenere la lettera più probabile"
+        raise SystemExit(consiglio + ".")
+    for cella in incerte:
+        riga, colonna = coordinate(cella["indice"], n)
+        print(f"Attenzione: cella ({riga},{colonna}) letta come {cella['lettera']} "
+              f"con bassa confidenza ({cella['confidenza']:.0%})")
+    for speciale in (START, FINISH):
+        if lettere.count(speciale) != 1:
+            raise SystemExit(f"Dopo le correzioni la griglia ha {lettere.count(speciale)} celle {speciale}: "
+                             f"ne serve esattamente una.")
 
     # Stato iniziale e goal
     smart_vacuum, array_goal = crea_problema(lettere, n)

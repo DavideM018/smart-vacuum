@@ -24,7 +24,7 @@ from collections import Counter
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
 from smart_vacuum.algorithm import ALGORITMI, risolvi
-from smart_vacuum.config import LETTERE
+from smart_vacuum.config import LETTERE, VUOTA
 from smart_vacuum.problem import crea_problema, heuristic_originale, heuristic_tragitto
 
 
@@ -122,13 +122,14 @@ def statistiche_immagini(args):
 
     confusione = Counter()
     n_corretti = griglie_perfette = errori_rilevamento = 0
+    incerte_giuste = incerte_sbagliate = errori_non_segnalati = 0
     righe_csv = []
 
     for nome_file, n_vero, lettere_vere in voci:
         n_vero = int(n_vero)
         image = cv.imread(os.path.join(args.cartella, nome_file))
         riga = {"file": nome_file, "N_vero": n_vero, "N_rilevato": None, "lettere_vere": lettere_vere,
-                "lettere_lette": None, "errori_lettere": None, "correzioni_SF": None}
+                "lettere_lette": None, "errori_lettere": None, "correzioni_SF": None, "incerte": None}
         try:
             # Prima provo con N rilevato automaticamente; se è sbagliato valuto comunque le
             # lettere con N corretto, per separare gli errori su N da quelli della rete.
@@ -148,8 +149,16 @@ def statistiche_immagini(args):
         for vera, letta in zip(lettere_vere, lette):
             confusione[(vera, letta)] += 1
         errori = sum(a != b for a, b in zip(lettere_vere, lette))
+        segnalate = {c["indice"] for c in lettura["incerte"]}
+        for i, (vera, letta) in enumerate(zip(lettere_vere, lette)):
+            if i in segnalate:
+                incerte_giuste += vera == letta
+                incerte_sbagliate += vera != letta
+            else:
+                errori_non_segnalati += vera != letta
         griglie_perfette += errori == 0
-        riga.update(lettere_lette=lette, errori_lettere=errori, correzioni_SF=len(lettura["correzioni"]))
+        riga.update(lettere_lette=lette, errori_lettere=errori, correzioni_SF=len(lettura["correzioni"]),
+                    incerte=len(segnalate))
         righe_csv.append(riga)
 
     totale = len(voci)
@@ -161,11 +170,15 @@ def statistiche_immagini(args):
     if totale_celle:
         print(f"Lettere riconosciute: {corrette}/{totale_celle} ({corrette / totale_celle:.1%})")
     print(f"Griglie lette senza errori: {griglie_perfette}/{totale} ({griglie_perfette / totale:.1%})")
+    print(f"Celle segnalate come incerte: {incerte_giuste + incerte_sbagliate} "
+          f"({incerte_sbagliate} lette male, {incerte_giuste} lette bene)")
+    print(f"Celle lette male senza segnalazione: {errori_non_segnalati}")
 
     print("\nMatrice di confusione (righe = lettera vera, colonne = lettera letta)")
-    print("     " + "".join(f"{l:>6}" for l in LETTERE) + "  accuratezza")
+    colonne = LETTERE + [VUOTA]
+    print("     " + "".join(f"{l:>6}" for l in colonne) + "  accuratezza")
     for vera in LETTERE:
-        riga_conf = [confusione[(vera, letta)] for letta in LETTERE]
+        riga_conf = [confusione[(vera, letta)] for letta in colonne]
         somma = sum(riga_conf)
         acc = f"{confusione[(vera, vera)] / somma:.1%}" if somma else "-"
         print(f"  {vera}  " + "".join(f"{v:>6}" for v in riga_conf) + f"  {acc:>10}")
