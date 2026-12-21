@@ -54,3 +54,11 @@ def test_check_reads_the_examples_with_the_shipped_model():
     (x, y), _, _ = tiny_dataset(per_letter=2)
     _, problems = train_model.verifica(path, model, x, y, accuratezza_minima=0, esempi=True)
     assert problems == []
+
+
+def test_emnist_images_are_transposed_back():
+    # EMNIST stores every image with rows and columns swapped.
+    image = np.zeros((1, 28, 28), np.uint8)
+    image[0, 0, 5] = 255  # row 0, column 5 in the file
+    x, _ = train_model.prepara(image, np.array([train_model.ETICHETTE_EMNIST[0]]))
+    assert x[0, 5, 0, 0] == 1  # row 5, column 0 once straightened

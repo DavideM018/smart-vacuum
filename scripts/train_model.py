@@ -87,8 +87,10 @@ def _estrai(uso, componente):
 def prepara(immagini, etichette):
 
     # Tiene solo le sei lettere, normalizza i pixel in [0, 1] e rimappa le etichette su 0..5 (one-hot).
+    # Nei file IDX di EMNIST ogni immagine è trasposta (righe e colonne scambiate): la raddrizzo,
+    # altrimenti la rete impara lettere specchiate e ruotate e sbaglia tutte le griglie vere.
     maschera = np.isin(etichette, ETICHETTE_EMNIST)
-    x = (immagini[maschera] / 255.0).astype("float32").reshape(-1, 28, 28, 1)
+    x = (immagini[maschera].transpose(0, 2, 1) / 255.0).astype("float32").reshape(-1, 28, 28, 1)
     y = np.array([ETICHETTE_EMNIST.index(e) for e in etichette[maschera]])
     return x, utils.to_categorical(y, num_classes=len(LETTERE))
 

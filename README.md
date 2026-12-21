@@ -140,5 +140,5 @@ My code is released under the [MIT License](LICENSE).
 
 - `smart_vacuum/aima_search.py` is adapted from [aima-python](https://github.com/aimacode/aima-python), MIT ([license](licenses/AIMA.txt)).
 - Floor textures in `web/materiali/` are from [Poly Haven](https://polyhaven.com), CC0.
-- The network was trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset). The dataset is not included; to retrain, install `requirements-train.txt` and run `python -m scripts.train_model`. Training uses a fixed seed, and the new model replaces the old one only if it reaches 97% accuracy on the test set, gives the same predictions after being reloaded from disk, and reads the three example grids correctly.
+- The network was trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset). The dataset is not included; to retrain, install `requirements-train.txt` and run `python -m scripts.train_model`. Training uses a fixed seed, and the new model replaces the old one only if it reaches 97% accuracy on the test set, gives the same predictions after being reloaded from disk, and reads the three example grids correctly. A run from scratch reaches 98.96% on the test set, against 98.88% for the shipped model, and two runs on the same machine give identical models.
 - 3D rendering uses [Three.js](https://threejs.org), MIT.
