@@ -22,7 +22,7 @@ Each cell of the N×N grid is a room, and its letter gives the state of that roo
 | `V` | very dirty (two cleaning actions) |
 | `X` | closed |
 
-1. **Computer vision** (`smart_vacuum/image_processing.py`): OpenCV finds the grid, corrects its perspective and detects N from the grid lines. Every quadrilateral in the image is a candidate, and the largest one divided by evenly spaced lines wins, so the edge of a sheet of paper on a dark table is not mistaken for the grid.
+1. **Computer vision** (`smart_vacuum/image_processing.py`): OpenCV finds the grid, corrects its perspective and splits it into cells. Every quadrilateral in the image is a candidate, and the largest one divided into N×N cells wins, so the edge of a sheet of paper on a dark table is not mistaken for the grid. Cells are found as the closed spaces between the lines, which works with crooked hand-drawn lines and cells of different sizes. If the sheet was photographed sideways, the program tries all four rotations and keeps the one the network is most sure about.
 2. **Letter recognition** (`scripts/train_model.py`): a small Keras CNN, trained on six letters of the EMNIST dataset, reads all cells in one call. If it finds two `S` or no `F`, the most likely cells win.
 3. **Knowing when it doesn't know**: an empty cell is reported as empty instead of being guessed, and a letter read with less than 70% confidence stops the program. It shows its best guesses and asks for a fix (see [Correcting a reading](#correcting-a-reading)).
 4. **Search** (`smart_vacuum/problem.py`, `smart_vacuum/algorithm.py`): BFS, uniform-cost search, greedy best-first and A* look for a plan. A move costs 1, a cleaning action costs 3.
@@ -41,7 +41,9 @@ Each cell of the N×N grid is a room, and its letter gives the state of that roo
 
 On the 5×5 grid shown above, A* finds the optimal plan (cost 79) after 1,593 nodes, in about 15 ms.
 
-**Vision**, on 60 generated grids with N from 3 to 8: N is correct on 60 of 60, and all 1,989 printed letters are read correctly. The three hand-drawn grids in `examples/` are also read without errors.
+**Vision, real photos**: three phone photos of hand-drawn grids (`examples/foto1.jpg` to `foto3.jpg`, one of them sideways) are read correctly. In `foto1.jpg` two letters are read correctly but flagged as uncertain, because my `D` has a tail that looks like an `S`.
+
+**Vision, generated grids**: on 60 generated grids with N from 3 to 8: N is correct on 60 of 60, and all 1,989 printed letters are read correctly. The three hand-drawn grids in `examples/` are also read without errors.
 
 On 100 simulated photos of a printed sheet on a dark table (perspective, uneven light, shadows, noise and JPEG compression, N from 3 to 8), N is correct on 100 of 100 and all 3,201 letters are read correctly. The previous version found the grid in 3 of 30 such photos, because it took the edge of the sheet for the grid.
 
@@ -111,7 +113,7 @@ Fix it with `--correggi ROW,COLUMN=LETTER` (counting from 1, repeatable), or kee
 | `scripts/` | network training, grid generator, benchmarks |
 | `models/` | trained network |
 | `web/` | 3D simulation |
-| `examples/` | hand-drawn grids |
+| `examples/` | hand-drawn grids and phone photos |
 | `tests/` | automated tests |
 
 ## Tests
@@ -127,7 +129,7 @@ They check that every plan reaches the goal at its declared cost, that BFS, unif
 
 - Search still grows quickly with the number of dirty rooms. In a small sample of 11 random 6×6 grids, A* expanded about 8,000 nodes on average; the command line also runs BFS and uniform-cost search, which can take much longer.
 - The network knows only the six capital letters used here, and a softmax is not a reliable detector of other letters: in a test with 19 other capital letters, about two thirds were read as one of the six with at least 70% confidence, so they were not flagged.
-- The photos in the results are simulated. Real photos of hand-drawn grids have not been measured yet.
+- Only three real photos have been tested, all with my handwriting and the same light. The larger measurements use simulated photos.
 - The rule that trusts a low-confidence `S` or `F` when no other cell comes close was tuned on the same simulated photos it is measured on.
 
 ## Background

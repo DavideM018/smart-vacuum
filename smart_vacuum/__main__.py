@@ -127,6 +127,8 @@ def main():
     n, lettere = lettura["n"], lettura["lettere"]
 
     print(f"\nGriglia {n}x{n} " + ("(N rilevato automaticamente)" if args.n is None else "(N indicato)"))
+    if lettura["rotazione"]:
+        print(f"(il foglio era girato: l'ho ruotato di {lettura['rotazione']}° in senso antiorario)")
     stampa_griglia(lettere, n)
 
     for indice, prima, dopo in lettura["correzioni"]:

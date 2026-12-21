@@ -60,8 +60,14 @@ def _raddrizza(image, vertici):
 
 def _sembra_griglia(warped):
 
-    # Vero se il quadrato raddrizzato è diviso in N x N celle da linee equidistanti che lo attraversano
-    # da parte a parte. Le linee di una griglia disegnata dentro il foglio non arrivano ai bordi del foglio.
+    # Vero se il quadrato raddrizzato è diviso in N x N celle: come buchi tra le linee, oppure da linee
+    # che lo attraversano da parte a parte. Le linee di una griglia disegnata dentro il foglio non
+    # arrivano ai bordi del foglio, e il foglio intero è un solo grande buco.
+    try:
+        celle_da_contorni(warped)
+        return True
+    except ValueError:
+        pass
     try:
         _, righe, colonne = detect_lines(warped)
     except ValueError:
@@ -126,19 +132,57 @@ def _posizioni_linee(maschera, asse):
 
     # Trova le linee (orizzontali se asse=1, verticali se asse=0) come gruppi di righe/colonne
     # in cui la maschera delle linee copre più di metà del lato.
+    # Una linea tracciata a mano non è mai perfettamente dritta: prima di contare allargo la maschera
+    # di `tolleranza` pixel in direzione perpendicolare, così una linea che sale o scende di qualche
+    # pixel conta come una linea sola. Poi tolgo l'allargamento dai bordi del gruppo.
     # Returns: lista di (inizio, fine) di ogni linea, in pixel.
-    copertura = (maschera > 0).sum(axis=asse)
-    sopra = copertura > 0.5 * maschera.shape[asse]
-    linee, inizio = [], None
+    lato = maschera.shape[asse]
+    tolleranza = max(1, lato // 50)
+    forma = (1, tolleranza) if asse == 1 else (tolleranza, 1)
+    allargata = cv.dilate(maschera, cv.getStructuringElement(cv.MORPH_RECT, forma))
+    sopra = (allargata > 0).sum(axis=asse) > 0.5 * lato
+
+    gruppi, inizio = [], None
     for i, attivo in enumerate(sopra):
         if attivo and inizio is None:
             inizio = i
         elif not attivo and inizio is not None:
-            linee.append((inizio, i - 1))
+            gruppi.append([inizio, i - 1])
             inizio = None
     if inizio is not None:
-        linee.append((inizio, len(sopra) - 1))
-    return linee
+        gruppi.append([inizio, len(sopra) - 1])
+
+    # Unisco i gruppi quasi attaccati (la stessa linea spezzata in due)
+    uniti = []
+    for gruppo in gruppi:
+        if uniti and gruppo[0] - uniti[-1][1] < lato // 40:
+            uniti[-1][1] = gruppo[1]
+        else:
+            uniti.append(gruppo)
+    margine = tolleranza // 2
+    return [(min(a + margine, lato - 1), max(b - margine, 0)) if b - a > tolleranza else (a, b)
+            for a, b in uniti]
+
+
+def _incrocia(linee, trasversali, maschera):
+
+    # Tiene solo le linee che attraversano le linee trasversali. In una griglia ogni linea verticale
+    # incrocia tutte le orizzontali; le aste di lettere grandi incolonnate (D, F...) possono sommarsi
+    # fino a sembrare una linea, ma restano dentro le celle e non toccano le linee orizzontali.
+    # Arguments:
+    #     linee: gruppi (inizio, fine) delle linee da controllare, lungo le colonne di `maschera`.
+    #     trasversali: gruppi delle linee perpendicolari, lungo le righe di `maschera`.
+    #     maschera: maschera delle linee da controllare (verticali; trasposta per le orizzontali).
+    if len(trasversali) < 2:
+        return linee
+    tolleranza = maschera.shape[0] // 50
+    tenute = []
+    for a, b in linee:
+        fascia = maschera[:, max(a - tolleranza, 0):b + tolleranza + 1].any(axis=1)
+        incroci = sum(fascia[max(c - tolleranza, 0):d + tolleranza + 1].any() for c, d in trasversali)
+        if incroci >= len(trasversali) - 1:
+            tenute.append((a, b))
+    return tenute
 
 
 def _completa_bordi(linee, lato):
@@ -154,10 +198,12 @@ def _completa_bordi(linee, lato):
 
 def _regolare(linee, lato):
 
-    # Le linee di una griglia N x N sono equidistanti: scarto i rilevamenti con spaziatura molto irregolare.
+    # Le celle di una griglia disegnata a mano non sono tutte uguali, ma nemmeno troppo diverse:
+    # scarto i rilevamenti in cui una cella è meno di un terzo o più di due volte e mezzo la media.
     centri = [(a + b) / 2 for a, b in linee]
     passi = np.diff(centri)
-    return len(passi) > 0 and passi.min() > 0.6 * lato / len(passi) and passi.max() < 1.4 * lato / len(passi)
+    media = lato / max(len(passi), 1)
+    return len(passi) > 0 and passi.min() > 0.33 * media and passi.max() < 2.5 * media
 
 
 def detect_lines(warped):
@@ -172,8 +218,11 @@ def detect_lines(warped):
     lato = warped.shape[0]
     orizzontali, verticali = _maschere_linee(warped)
 
-    righe = _completa_bordi(_posizioni_linee(orizzontali, 1), lato)
-    colonne = _completa_bordi(_posizioni_linee(verticali, 0), lato)
+    righe = _posizioni_linee(orizzontali, 1)
+    colonne = _posizioni_linee(verticali, 0)
+    righe, colonne = (_incrocia(righe, colonne, orizzontali.T), _incrocia(colonne, righe, verticali))
+    righe = _completa_bordi(righe, lato)
+    colonne = _completa_bordi(colonne, lato)
 
     n_righe, n_colonne = len(righe) - 1, len(colonne) - 1
     if n_righe != n_colonne or n_righe < 2:
@@ -182,6 +231,57 @@ def detect_lines(warped):
     if not (_regolare(righe, lato) and _regolare(colonne, lato)):
         raise ValueError("N non rilevato: le linee trovate non sono equidistanti. Indica N a mano con --n.")
     return n_righe, righe, colonne
+
+
+def celle_da_contorni(warped):
+
+    # Trova le celle come "buchi" della rete di linee: funziona anche con linee storte o curve
+    # e con celle di dimensioni diverse, come nelle griglie disegnate a mano.
+    # Le linee della griglia formano un'unica componente (la più grande); le celle sono i suoi buchi.
+    # Anche le lettere hanno buchi (D), ma appartengono alla componente della lettera e vengono ignorati.
+    # Returns:
+    #     n: dimensione della griglia.
+    #     celle: lista di immagini BGR, riga per riga; fuori dal contorno della cella c'è il colore della carta.
+    # Solleva ValueError se il numero di celle trovate non è un quadrato perfetto.
+    thresh = binarizza(cv.cvtColor(warped, cv.COLOR_BGR2GRAY))
+    # Chiudo i piccoli buchi nelle linee, dove la penna si è staccata dal foglio
+    thresh = cv.morphologyEx(thresh, cv.MORPH_CLOSE, cv.getStructuringElement(cv.MORPH_RECT, (7, 7)))
+    # Il raddrizzamento può tagliare il bordo esterno: lo ridisegno, così le celle sul bordo restano chiuse
+    cv.rectangle(thresh, (0, 0), (thresh.shape[1] - 1, thresh.shape[0] - 1), 255, 3)
+    contorni, gerarchia = cv.findContours(thresh, cv.RETR_CCOMP, cv.CHAIN_APPROX_SIMPLE)
+    if gerarchia is None:
+        raise ValueError("Celle non trovate.")
+    gerarchia = gerarchia[0]
+    esterni = [i for i in range(len(contorni)) if gerarchia[i][3] == -1]
+    griglia = max(esterni, key=lambda i: cv.contourArea(contorni[i]))
+    buchi = [i for i in range(len(contorni)) if gerarchia[i][3] == griglia]
+    aree = np.array([cv.contourArea(contorni[i]) for i in buchi])
+    if len(buchi) == 0:
+        raise ValueError("Celle non trovate.")
+    # Scarto i buchi minuscoli (es. dove una linea ripassata due volte lascia uno spiraglio)
+    buchi = [i for i, area in zip(buchi, aree) if area > 0.25 * np.median(aree) and area > 0.002 * thresh.size]
+    n = int(round(np.sqrt(len(buchi))))
+    if n < 2 or n * n != len(buchi):
+        raise ValueError(f"Trovate {len(buchi)} celle: non sono N x N.")
+    if sum(cv.contourArea(contorni[i]) for i in buchi) < 0.5 * thresh.size:
+        raise ValueError("Le celle trovate coprono troppo poco della griglia.")
+
+    # Ordino le celle per riga (dall'alto) e, dentro ogni riga, da sinistra
+    centri = {i: cv.boundingRect(contorni[i]) for i in buchi}
+    per_y = sorted(buchi, key=lambda i: centri[i][1] + centri[i][3] / 2)
+    ordinate = [i for k in range(n) for i in sorted(per_y[k * n:(k + 1) * n], key=lambda i: centri[i][0])]
+
+    celle = []
+    for i in ordinate:
+        x, y, w, h = centri[i]
+        cella = warped[y:y + h, x:x + w].copy()
+        maschera = np.zeros((h, w), np.uint8)
+        cv.drawContours(maschera, contorni, i, 255, cv.FILLED, offset=(-x, -y))
+        maschera = cv.erode(maschera, np.ones((3, 3), np.uint8))
+        carta = np.median(cella[maschera > 0], axis=0) if (maschera > 0).any() else 255
+        cella[maschera == 0] = carta
+        celle.append(cella)
+    return n, celle
 
 
 def linee_uniformi(n, lato=LATO_GRIGLIA):
@@ -364,22 +464,63 @@ def celle_incerte(lettere, probabilita, soglia=SOGLIA_CONFIDENZA):
     return incerte
 
 
-def leggi_griglia(model, image, n=None):
+def _leggi_celle(model, warped, n):
+
+    # Divide la griglia in celle e riconosce le lettere.
+    # Prima cerco le celle come buchi tra le linee (regge linee storte e celle irregolari);
+    # se non torna un numero N x N di celle, cerco le linee per proiezione o, se N è indicato,
+    # le metto equidistanti.
+    try:
+        n_trovato, celle = celle_da_contorni(warped)
+        if n is not None and n_trovato != n:
+            raise ValueError("N diverso da quello indicato")
+        n = n_trovato
+    except ValueError:
+        if n is None:
+            n, righe, colonne = detect_lines(warped)
+        else:
+            righe, colonne = linee_uniformi(n, warped.shape[0]), linee_uniformi(n, warped.shape[1])
+        celle = split_grid(warped, righe, colonne)
+    lettere, probabilita = recognize_letters(model, celle)
+    return n, lettere, probabilita
+
+
+def _punteggio(lettere, probabilita):
+
+    # Quanto la rete è sicura, in media, delle celle non vuote.
+    piene = [i for i, lettera in enumerate(lettere) if lettera != VUOTA]
+    return float(probabilita[piene].max(axis=1).mean()) if piene else 0.0
+
+
+def leggi_griglia(model, image, n=None, prova_rotazioni=True):
 
     # Pipeline completa: rileva la griglia, trova N (se non indicato), divide le celle e riconosce le lettere.
+    # Il foglio può essere fotografato girato (o il telefono può perdere l'orientamento della foto):
+    # provo le quattro rotazioni e tengo quella in cui la rete è più sicura delle lettere.
+    # La rotazione originale vince a meno che un'altra sia nettamente migliore.
     # Arguments:
     #     model: rete addestrata.
     #     image: immagine BGR.
     #     n: dimensione della griglia; se None viene rilevata automaticamente.
-    # Returns: dizionario con n, lettere, probabilità, correzioni S/F, celle incerte e immagine raddrizzata.
+    #     prova_rotazioni: se False legge la griglia solo così com'è.
+    # Returns: dizionario con n, lettere, probabilità, correzioni S/F, celle incerte,
+    #          rotazione applicata (in gradi, senso antiorario) e immagine raddrizzata.
 
     warped = detect_grid(image)
-    if n is None:
-        n, righe, colonne = detect_lines(warped)
-    else:
-        righe, colonne = linee_uniformi(n, warped.shape[0]), linee_uniformi(n, warped.shape[1])
-    cells = split_grid(warped, righe, colonne)
-    lettere, probabilita = recognize_letters(model, cells)
+    migliore = None
+    for quarti in (range(4) if prova_rotazioni else [0]):
+        ruotata = np.ascontiguousarray(np.rot90(warped, quarti))
+        try:
+            lettura = _leggi_celle(model, ruotata, n)
+        except ValueError:
+            if quarti == 0:
+                raise
+            continue
+        punteggio = _punteggio(lettura[1], lettura[2]) - (0 if quarti == 0 else 0.1)
+        if migliore is None or punteggio > migliore[0]:
+            migliore = (punteggio, quarti, ruotata, lettura)
+
+    _, quarti, warped, (n, lettere, probabilita) = migliore
     lettere, correzioni = correggi_start_finish(lettere, probabilita)
     return {"n": n, "lettere": lettere, "probabilita": probabilita, "correzioni": correzioni,
-            "incerte": celle_incerte(lettere, probabilita), "warped": warped}
+            "incerte": celle_incerte(lettere, probabilita), "rotazione": 90 * quarti, "warped": warped}

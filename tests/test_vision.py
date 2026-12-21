@@ -20,6 +20,14 @@ HANDWRITTEN = {
 }
 
 
+# Phone photos of hand-drawn grids: crooked lines, cells of different sizes, and foto3 taken sideways
+PHOTOS = {
+    "foto1.jpg": ("SDDCV" "XVDDC" "DXVVD" "XCCDD" "DVCDF", 0),
+    "foto2.jpg": ("SDCV" "XXDD" "VCVD" "XCDF", 0),
+    "foto3.jpg": ("XVD" "DSC" "XVF", 90),
+}
+
+
 @pytest.fixture(scope="module")
 def model():
     return models.load_model(os.path.join(ROOT, "models", "smart_vacuum.keras"), compile=False)
@@ -30,6 +38,14 @@ def test_handwritten_examples(model, name, expected):
     reading = leggi_griglia(model, cv.imread(os.path.join(ROOT, "examples", name)))
     assert "".join(reading["lettere"]) == expected
     assert reading["correzioni"] == []
+
+
+@pytest.mark.parametrize("name, expected", PHOTOS.items())
+def test_real_photos(model, name, expected):
+    letters, rotation = expected
+    reading = leggi_griglia(model, cv.imread(os.path.join(ROOT, "examples", name)))
+    assert "".join(reading["lettere"]) == letters
+    assert reading["rotazione"] == rotation
 
 
 @pytest.mark.parametrize("n", range(3, 9))
