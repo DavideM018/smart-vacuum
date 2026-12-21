@@ -1,7 +1,7 @@
 from collections import deque
 
-from aima_search import Problem
-from config import (START, FINISH, CLEAN, DIRTY, VERY_DIRTY, OBSTACLE,
+from .aima_search import Problem
+from .config import (START, FINISH, CLEAN, DIRTY, VERY_DIRTY, OBSTACLE,
                     COSTO_MOVIMENTO, COSTO_PULIZIA)
 
 

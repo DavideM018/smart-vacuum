@@ -3,10 +3,10 @@ import random
 
 import pytest
 
-from aima_search import Node
-from algorithm import ALGORITMI, risolvi
-from problem import crea_problema
-from statistiche import griglia_casuale
+from smart_vacuum.aima_search import Node
+from smart_vacuum.algorithm import ALGORITMI, risolvi
+from smart_vacuum.problem import crea_problema
+from scripts.benchmark import griglia_casuale
 
 
 def random_problems(n, how_many, seed=0):

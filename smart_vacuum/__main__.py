@@ -2,25 +2,28 @@
 Smart Vacuum: dall'immagine della griglia al piano di pulizia.
 
 Esempi:
-    python smartVacuum.py                       # usa examples/griglia1.jpg e rileva N da solo
-    python smartVacuum.py examples/griglia3.jpg
-    python smartVacuum.py examples/griglia3.jpg --n 5    # N indicato a mano
-    python smartVacuum.py examples/griglia2.jpg --simula tutti
+    python -m smart_vacuum                       # usa examples/griglia1.jpg e rileva N da solo
+    python -m smart_vacuum examples/griglia3.jpg
+    python -m smart_vacuum examples/griglia3.jpg --n 5    # N indicato a mano
+    python -m smart_vacuum examples/griglia2.jpg --simula tutti
 """
 
 import argparse
 import json
 import os
+from pathlib import Path
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")  # meno messaggi di TensorFlow
 
 import cv2 as cv
 from keras import models
 
-from algorithm import ALGORITMI, risolvi, show_solution
-from config import START, COSTO_MOVIMENTO, COSTO_PULIZIA
-from image_processing import leggi_griglia
-from problem import crea_problema, coordinate, find_position
+from .algorithm import ALGORITMI, risolvi, show_solution
+from .config import START, COSTO_MOVIMENTO, COSTO_PULIZIA
+from .image_processing import leggi_griglia
+from .problem import crea_problema, coordinate, find_position
+
+RADICE = Path(__file__).resolve().parent.parent  # cartella del progetto
 
 SOGLIA_CONFIDENZA = 0.6  # sotto questa probabilità la lettera viene segnalata come incerta
 
@@ -61,10 +64,10 @@ def esporta_json(percorso, immagine, n, lettere, lettura, risultati):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Smart Vacuum")
-    parser.add_argument("immagine", nargs="?", default="examples/griglia1.jpg", help="immagine della griglia")
+    parser = argparse.ArgumentParser(prog="python -m smart_vacuum", description="Smart Vacuum")
+    parser.add_argument("immagine", nargs="?", default=str(RADICE / "examples" / "griglia1.jpg"), help="immagine della griglia")
     parser.add_argument("--n", type=int, default=None, help="dimensione N (se omessa viene rilevata)")
-    parser.add_argument("--modello", default="smart_vacuum.keras", help="file del modello addestrato")
+    parser.add_argument("--modello", default=str(RADICE / "models" / "smart_vacuum.keras"), help="file del modello addestrato")
     parser.add_argument("--simula", default="A*", choices=list(ALGORITMI) + ["tutti", "nessuno"],
                         help="piano da simulare (default: A*)")
     parser.add_argument("--esporta", default=None, metavar="FILE",
@@ -132,7 +135,7 @@ def main():
     # Esecuzione: simulazione del piano
     if args.simula == "nessuno":
         return
-    from visualization import generate_grid_images  # importato qui: apre finestre grafiche
+    from .visualization import generate_grid_images  # importato qui: apre finestre grafiche
     da_simulare = list(ALGORITMI) if args.simula == "tutti" else [args.simula]
     for nome in da_simulare:
         if risultati[nome]["azioni"] is not None:

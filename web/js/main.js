@@ -1,7 +1,7 @@
 // Smart Vacuum — grafica 3D: la casa e la simulazione del robot.
 //
 // Legge simulazione.json, scritto da:
-//   python smartVacuum.py examples/griglia1.jpg --simula nessuno --esporta web/simulazione.json
+//   python -m smart_vacuum examples/griglia1.jpg --simula nessuno --esporta web/simulazione.json
 // e costruisce una casa vista dall'alto: ogni cella della griglia è una stanza.
 // Poi anima il robot seguendo il piano scelto (BFS, UCS, Greedy o A*).
 
@@ -544,7 +544,7 @@ const { dati, esempio } = await caricaDati();
 if (esempio) {
   const avviso = document.getElementById('avviso');
   avviso.innerHTML = 'Non trovo <code>simulazione.json</code>: mostro una griglia di esempio. Crealo con ' +
-    '<code>python smartVacuum.py examples/griglia1.jpg --simula nessuno --esporta web/simulazione.json</code> ' +
+    '<code>python -m smart_vacuum examples/griglia1.jpg --simula nessuno --esporta web/simulazione.json</code> ' +
     'e apri la pagina con <code>python -m http.server 8000 -d web</code>.';
   avviso.hidden = false;
 }

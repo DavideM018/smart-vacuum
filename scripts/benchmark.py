@@ -2,14 +2,14 @@
 Statistiche per la relazione.
 
 1) Prestazioni della ricerca su griglie casuali di dimensione crescente:
-       python statistiche.py ricerca --n 3 4 5 --per-n 20 --limite-nodi 300000
+       python -m scripts.benchmark ricerca --n 3 4 5 --per-n 20 --limite-nodi 300000
    Per ogni N e ogni algoritmo riporta problemi risolti, senza soluzione, oltre il limite,
    quante volte il costo è ottimo, costo medio, nodi espansi e tempo.
    Il dettaglio di ogni esecuzione va in statistiche_ricerca.csv.
 
 2) Classificazione delle lettere ed estrazione degli stati dalle immagini:
-       python statistiche.py immagini --cartella griglie_test
-   La cartella deve contenere etichette.csv con righe "file;N;lettere" (vedi genera_griglie.py).
+       python -m scripts.benchmark immagini --cartella griglie_test
+   La cartella deve contenere etichette.csv con righe "file;N;lettere" (vedi scripts/generate_grids.py).
    Riporta N rilevato correttamente, accuratezza per lettera, matrice di confusione e
    griglie lette senza errori. Il dettaglio va in statistiche_immagini.csv.
 """
@@ -23,9 +23,9 @@ from collections import Counter
 
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
-from algorithm import ALGORITMI, risolvi
-from config import LETTERE
-from problem import crea_problema, heuristic_originale
+from smart_vacuum.algorithm import ALGORITMI, risolvi
+from smart_vacuum.config import LETTERE
+from smart_vacuum.problem import crea_problema, heuristic_originale
 
 
 #################### RICERCA ####################
@@ -104,7 +104,7 @@ def statistiche_immagini(args):
 
     import cv2 as cv
     from keras import models
-    from image_processing import leggi_griglia
+    from smart_vacuum.image_processing import leggi_griglia
 
     model = models.load_model(args.modello, compile=False)
     percorso_etichette = os.path.join(args.cartella, "etichette.csv")
@@ -185,7 +185,7 @@ def main():
 
     p_immagini = sotto.add_parser("immagini", help="classificazione ed estrazione degli stati")
     p_immagini.add_argument("--cartella", required=True, help="cartella con le immagini ed etichette.csv")
-    p_immagini.add_argument("--modello", default="smart_vacuum.keras")
+    p_immagini.add_argument("--modello", default="models/smart_vacuum.keras")
     p_immagini.add_argument("--csv", default="statistiche_immagini.csv")
 
     args = parser.parse_args()

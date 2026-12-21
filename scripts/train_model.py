@@ -165,4 +165,4 @@ plt.ylabel('loss')
 plt.legend()
 plt.show()
 
-model.save("smart_vacuum.keras")  # formato caricato da smartVacuum.py
+model.save("models/smart_vacuum.keras")  # il modello caricato da smart_vacuum

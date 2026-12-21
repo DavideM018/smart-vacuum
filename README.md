@@ -22,9 +22,9 @@ Each cell of the N×N grid is a room, and its letter gives the state of that roo
 | `V` | very dirty (two cleaning actions) |
 | `X` | closed |
 
-1. **Computer vision** (`image_processing.py`): OpenCV finds the grid, corrects its perspective and detects N from the grid lines.
-2. **Letter recognition** (`model.py`): a small Keras CNN, trained on six letters of the EMNIST dataset, reads all cells in one call. If it finds two `S` or no `F`, the most likely cells win.
-3. **Search** (`problem.py`, `algorithm.py`): BFS, uniform-cost search, greedy best-first and A* look for a plan. A move costs 1, a cleaning action costs 3.
+1. **Computer vision** (`smart_vacuum/image_processing.py`): OpenCV finds the grid, corrects its perspective and detects N from the grid lines.
+2. **Letter recognition** (`scripts/train_model.py`): a small Keras CNN, trained on six letters of the EMNIST dataset, reads all cells in one call. If it finds two `S` or no `F`, the most likely cells win.
+3. **Search** (`smart_vacuum/problem.py`, `smart_vacuum/algorithm.py`): BFS, uniform-cost search, greedy best-first and A* look for a plan. A move costs 1, a cleaning action costs 3.
 4. **Simulation** (`web/`): the plan is exported to JSON and played in a Three.js scene.
 
 ## Results
@@ -48,9 +48,9 @@ On the 5×5 grid shown above, A* expands 29,744 nodes and BFS 664,601, for the s
 To reproduce these numbers:
 
 ```bash
-python statistiche.py ricerca --n 3 4 --per-n 100
-python genera_griglie.py --quante 60 --min-n 3 --max-n 8 --cartella griglie_test
-python statistiche.py immagini --cartella griglie_test
+python -m scripts.benchmark ricerca --n 3 4 --per-n 100
+python -m scripts.generate_grids --quante 60 --min-n 3 --max-n 8 --cartella griglie_test
+python -m scripts.benchmark immagini --cartella griglie_test
 ```
 
 ### The heuristic
@@ -75,7 +75,7 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-python smartVacuum.py examples/griglia3.jpg --simula nessuno --esporta web/simulazione.json
+python -m smart_vacuum examples/griglia3.jpg --simula nessuno --esporta web/simulazione.json
 python -m http.server 8000 -d web
 ```
 
@@ -106,7 +106,7 @@ I built this for the Introduction to Artificial Intelligence exam of my BSc in C
 
 My code is released under the [MIT License](LICENSE).
 
-- `aima_search.py` is adapted from [aima-python](https://github.com/aimacode/aima-python), MIT ([license](LICENSE_AIMA.txt)).
+- `smart_vacuum/aima_search.py` is adapted from [aima-python](https://github.com/aimacode/aima-python), MIT ([license](licenses/AIMA.txt)).
 - Floor textures in `web/materiali/` are from [Poly Haven](https://polyhaven.com), CC0.
-- The network was trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset). The dataset is not included; to retrain, install `requirements-train.txt` and run `python model.py`.
+- The network was trained on [EMNIST](https://www.nist.gov/itl/products-and-services/emnist-dataset). The dataset is not included; to retrain, install `requirements-train.txt` and run `python scripts/train_model.py`.
 - 3D rendering uses [Three.js](https://threejs.org), MIT.

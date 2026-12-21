@@ -2,7 +2,7 @@
 Genera immagini di griglie di livello L1 (griglia e lettere stampate) con la loro etichetta.
 
 Serve a produrre le statistiche della relazione su molte immagini mai viste dal sistema:
-python genera_griglie.py --quante 50 --cartella griglie_test
+python -m scripts.generate_grids --quante 50 --cartella griglie_test
 
 Per ogni immagine scrive una riga in <cartella>/etichette.csv: file;N;lettere
 (le lettere sono lette riga per riga, es. "VXCSDVFCX"). Lo stesso formato si può usare

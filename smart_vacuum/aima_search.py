@@ -2,7 +2,7 @@
 Classi e algoritmi di ricerca di AIMA-python (capitolo 3).
 
 Fonte: https://github.com/aimacode/aima-python (file aima/search.py), licenza MIT,
-vedi LICENSE_AIMA.txt. Qui c'è solo la parte usata dal progetto, perché il
+vedi licenses/AIMA.txt. Qui c'è solo la parte usata dal progetto, perché il
 pacchetto `aima3` su PyPI non è più mantenuto e non si installa con Python recenti.
 
 Problem, Node e InstrumentedProblem sono quelli di AIMA. Gli algoritmi seguono le

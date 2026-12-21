@@ -6,8 +6,8 @@ import cv2 as cv
 import pytest
 from keras import models
 
-from genera_griglie import configurazione_casuale, disegna_griglia
-from image_processing import leggi_griglia
+from scripts.generate_grids import configurazione_casuale, disegna_griglia
+from smart_vacuum.image_processing import leggi_griglia
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -20,7 +20,7 @@ HANDWRITTEN = {
 
 @pytest.fixture(scope="module")
 def model():
-    return models.load_model(os.path.join(ROOT, "smart_vacuum.keras"), compile=False)
+    return models.load_model(os.path.join(ROOT, "models", "smart_vacuum.keras"), compile=False)
 
 
 @pytest.mark.parametrize("name, expected", HANDWRITTEN.items())

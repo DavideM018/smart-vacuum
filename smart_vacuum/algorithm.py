@@ -1,6 +1,6 @@
 import time
 
-from aima_search import (InstrumentedProblem, breadth_first_graph_search, uniform_cost_search,
+from .aima_search import (InstrumentedProblem, breadth_first_graph_search, uniform_cost_search,
                          greedy_best_first_graph_search, astar_search)
 
 

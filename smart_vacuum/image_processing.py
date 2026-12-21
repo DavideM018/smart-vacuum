@@ -1,7 +1,7 @@
 import cv2 as cv
 import numpy as np
 
-from config import LETTERE, START, FINISH
+from .config import LETTERE, START, FINISH
 
 # Lato in pixel dell'immagine raddrizzata della griglia (indipendente da N)
 LATO_GRIGLIA = 900
