@@ -6,6 +6,8 @@ from keras import models, utils
 from scripts import train_model
 from smart_vacuum.config import LETTERE
 
+CLASSES = len(train_model.CLASSI)
+
 
 def tiny_dataset(per_letter=40, seed=0):
     # Each letter is a bright square in a different place: easy enough to learn in a few epochs.
@@ -16,7 +18,7 @@ def tiny_dataset(per_letter=40, seed=0):
         img[:, 4 * k:4 * k + 6, 4 * k:4 * k + 6] = 1
         x.append(img)
         y += [k] * per_letter
-    x, y = np.concatenate(x), utils.to_categorical(y, len(LETTERE))
+    x, y = np.concatenate(x), utils.to_categorical(y, CLASSES)
     return (x, y), (x, y), (x, y)
 
 
@@ -26,7 +28,7 @@ def test_saves_a_verified_model(tmp_path):
                                     accuratezza_minima=0.9, esempi=False)
     assert accuracy >= 0.9
     reloaded = models.load_model(out, compile=False)
-    assert reloaded.output_shape == (None, len(LETTERE))
+    assert reloaded.output_shape == (None, CLASSES)
 
 
 def test_rejects_a_bad_model_and_keeps_the_old_file(tmp_path):

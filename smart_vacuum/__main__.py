@@ -20,7 +20,7 @@ import cv2 as cv
 from keras import models
 
 from .algorithm import ALGORITMI, risolvi, show_solution
-from .config import START, FINISH, LETTERE, VUOTA, COSTO_MOVIMENTO, COSTO_PULIZIA
+from .config import START, FINISH, LETTERE, VUOTA, ESTRANEA, COSTO_MOVIMENTO, COSTO_PULIZIA
 from .image_processing import leggi_griglia
 from .problem import crea_problema, coordinate, find_position
 
@@ -65,6 +65,10 @@ def descrivi_incerta(cella, n):
     if cella["lettera"] == VUOTA:
         return f"   riga {riga}, colonna {colonna}: vuota"
     ipotesi = " o ".join(f"{lettera} ({p:.0%})" for lettera, p in cella["alternative"])
+    if cella["lettera"] == ESTRANEA:
+        lettera, p = cella["alternative"][0]
+        somiglia = f" (la più simile è {lettera}, {p:.0%})" if p >= 0.1 else ""
+        return f"   riga {riga}, colonna {colonna}: non sembra nessuna delle sei lettere{somiglia}"
     return f"   riga {riga}, colonna {colonna}: forse {ipotesi}"
 
 
@@ -142,8 +146,8 @@ def main():
         print("\nGriglia dopo le correzioni indicate:")
         stampa_griglia(lettere, n)
     incerte = [c for c in lettura["incerte"] if c["indice"] not in corrette]
-    vuote = [c for c in incerte if c["lettera"] == VUOTA]
-    if incerte and (vuote or not args.accetta_incerte):
+    senza_ipotesi = [c for c in incerte if c["lettera"] in (VUOTA, ESTRANEA)]  # qui non c'è un'ipotesi da accettare
+    if incerte and (senza_ipotesi or not args.accetta_incerte):
         print("\nNon sono sicuro di queste celle:")
         for cella in incerte:
             print(descrivi_incerta(cella, n))
@@ -151,7 +155,7 @@ def main():
         riga, colonna = coordinate(esempio["indice"], n)
         suggerita = esempio["alternative"][0][0] if esempio["alternative"] else "C"
         consiglio = (f"Indica la lettera giusta con --correggi, ad esempio --correggi {riga},{colonna}={suggerita}")
-        if not vuote:
+        if not senza_ipotesi:
             consiglio += ", oppure usa --accetta-incerte per tenere la lettera più probabile"
         raise SystemExit(consiglio + ".")
     for cella in incerte:

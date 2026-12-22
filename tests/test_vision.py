@@ -8,7 +8,7 @@ import pytest
 from keras import models
 
 from scripts.generate_grids import configurazione_casuale, disegna_griglia, fotografa
-from smart_vacuum.config import LETTERE, VUOTA
+from smart_vacuum.config import ESTRANEA, LETTERE, VUOTA
 from smart_vacuum.image_processing import celle_incerte, leggi_griglia
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -91,11 +91,23 @@ def test_low_confidence_cells_are_reported():
     assert [letter for letter, _ in uncertain[0]["alternative"]] == ["D", "V"]
 
 
-def test_start_and_finish_trust_the_one_cell_constraint():
-    # A small F read with low probability is still reliable if no other cell looks like an F.
-    probabilities = np.full((4, len(LETTERE)), 0.001)
-    probabilities[:, LETTERE.index("C")] = 0.9
-    probabilities[2, LETTERE.index("F")] = 0.2
-    assert celle_incerte(["C", "C", "F", "C"], probabilities) == []
-    probabilities[3, LETTERE.index("F")] = 0.15  # now a second cell looks almost as much like an F
-    assert [c["indice"] for c in celle_incerte(["C", "C", "F", "C"], probabilities)] == [2]
+def test_foreign_letter_is_reported():
+    probabilities = np.zeros((2, len(LETTERE) + 1))
+    probabilities[0, LETTERE.index("C")] = 0.95
+    probabilities[1, -1], probabilities[1, LETTERE.index("D")] = 0.8, 0.15  # "altro" wins
+    uncertain = celle_incerte(["C", ESTRANEA], probabilities)
+    assert [(c["indice"], c["lettera"]) for c in uncertain] == [(1, ESTRANEA)]
+    assert uncertain[0]["alternative"][0][0] == "D"
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_foreign_letter_in_a_grid_is_reported(model, tmp_path, seed):
+    rng = random.Random(200 + seed)
+    letters = list(configurazione_casuale(4, rng))
+    cell = next(i for i, letter in enumerate(letters) if letter not in "SF")
+    letters[cell] = "AKP"[seed]
+    path = str(tmp_path / "grid.png")
+    disegna_griglia("".join(letters), 4, path, rng)
+    reading = leggi_griglia(model, cv.imread(path))
+    assert reading["lettere"][cell] == ESTRANEA
+    assert cell in [c["indice"] for c in reading["incerte"]]

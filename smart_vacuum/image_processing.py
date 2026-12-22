@@ -1,13 +1,50 @@
 import cv2 as cv
 import numpy as np
 
-from .config import LETTERE, START, FINISH, VUOTA
+from .config import LETTERE, START, FINISH, VUOTA, ESTRANEA
 
 # Lato in pixel dell'immagine raddrizzata della griglia (indipendente da N)
 LATO_GRIGLIA = 900
 
-# Sotto questa probabilità la rete "non lo sa": la cella viene segnalata come incerta
+
+#################### SOGLIE ####################
+# Tutti i numeri "a occhio" della visione stanno qui. Le frazioni si riferiscono al lato
+# dell'immagine raddrizzata (o della cella), così valgono a ogni risoluzione.
+# La robustezza di ciascuna è misurata da `python -m scripts.benchmark soglie`, che la moltiplica
+# per 0,5, 0,75, 1,25 e 1,5 e conta le griglie lette bene: vedi la sezione "Thresholds" del README.
+
+# Binarizzazione: lato del blocco della soglia adattiva, in frazione del lato minore dell'immagine.
+# Deve essere più grande di una lettera e più piccolo delle variazioni di luce.
+BLOCCO_SOGLIA = 1 / 20
+
+# Ricerca della griglia: quadrilateri più piccoli di questa frazione dell'immagine non sono candidati.
+AREA_MINIMA_GRIGLIA = 0.01
+
+# Celle come buchi tra le linee: un buco più piccolo di questa frazione della cella mediana
+# non è una cella (es. l'interno di una D che tocca una linea).
+CELLA_MINIMA = 0.25
+
+# Linee (metodo di riserva): frazione del lato che una linea deve coprire, e deriva perpendicolare
+# tollerata a una linea tracciata a mano.
+COPERTURA_LINEA = 0.5
+DERIVA_LINEA = 1 / 50
+# Le celle trovate con le linee non possono essere meno di CELLA_STRETTA o più di CELLA_LARGA volte
+# la cella media.
+CELLA_STRETTA, CELLA_LARGA = 0.33, 2.5
+# Una linea della griglia attraversa quasi tutto il quadrato raddrizzato; quelle di una griglia più
+# piccola disegnata dentro un foglio coprono solo una parte del foglio raddrizzato.
+ATTRAVERSA = 0.85
+
+# Pulizia della cella: un pezzo di inchiostro che tocca il bordo ed è per più di RESIDUO_LINEA
+# nella fascia esterna (FASCIA_BORDO del lato) è un residuo di linea, non parte della lettera.
+FASCIA_BORDO = 0.15
+RESIDUO_LINEA = 0.7
+
+# Lettura: sotto SOGLIA_CONFIDENZA la rete "non lo sa" e la cella viene segnalata come incerta.
+# Una rotazione del foglio sostituisce quella originale solo se la rete è più sicura di almeno
+# VANTAGGIO_ROTAZIONE (in media per cella).
 SOGLIA_CONFIDENZA = 0.7
+VANTAGGIO_ROTAZIONE = 0.1
 
 
 #################### RILEVAMENTO DELLA GRIGLIA ####################
@@ -17,7 +54,7 @@ def binarizza(gray):
     # Inchiostro bianco su sfondo nero. La soglia adattiva regge illuminazione non uniforme
     # (foto, scansioni), dove una soglia fissa sbaglierebbe.
     blurred = cv.GaussianBlur(gray, (5, 5), 0)
-    blocco = max(15, (min(gray.shape[:2]) // 20) | 1)  # dimensione del blocco: dispari
+    blocco = max(15, int(min(gray.shape[:2]) * BLOCCO_SOGLIA) | 1)  # dimensione del blocco: dispari
     return cv.adaptiveThreshold(blurred, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C,
                                 cv.THRESH_BINARY_INV, blocco, 10)
 
@@ -77,10 +114,10 @@ def _sembra_griglia(warped):
         all(_attraversa(verticali[:, a:b + 1], asse=1) for a, b in colonne[1:-1])
 
 
-def _attraversa(fascia, asse, quota=0.85):
+def _attraversa(fascia, asse):
 
-    # Una linea attraversa il quadrato se la sua fascia di pixel è coperta per almeno `quota` della lunghezza.
-    return (fascia > 0).any(axis=asse).mean() >= quota
+    # Una linea attraversa il quadrato se la sua fascia di pixel è coperta per almeno ATTRAVERSA della lunghezza.
+    return (fascia > 0).any(axis=asse).mean() >= ATTRAVERSA
 
 
 def detect_grid(image):
@@ -98,7 +135,7 @@ def detect_grid(image):
     gray = cv.cvtColor(image, cv.COLOR_BGR2GRAY)
     thresh = binarizza(gray)
 
-    area_minima = 0.01 * gray.shape[0] * gray.shape[1]
+    area_minima = AREA_MINIMA_GRIGLIA * gray.shape[0] * gray.shape[1]
     quadrilateri = _quadrilateri(thresh, area_minima)
     if not quadrilateri:
         raise ValueError("Griglia non rilevata: nell'immagine non c'è nessun quadrilatero abbastanza grande.")
@@ -137,10 +174,10 @@ def _posizioni_linee(maschera, asse):
     # pixel conta come una linea sola. Poi tolgo l'allargamento dai bordi del gruppo.
     # Returns: lista di (inizio, fine) di ogni linea, in pixel.
     lato = maschera.shape[asse]
-    tolleranza = max(1, lato // 50)
+    tolleranza = max(1, int(lato * DERIVA_LINEA))
     forma = (1, tolleranza) if asse == 1 else (tolleranza, 1)
     allargata = cv.dilate(maschera, cv.getStructuringElement(cv.MORPH_RECT, forma))
-    sopra = (allargata > 0).sum(axis=asse) > 0.5 * lato
+    sopra = (allargata > 0).sum(axis=asse) > COPERTURA_LINEA * lato
 
     gruppi, inizio = [], None
     for i, attivo in enumerate(sopra):
@@ -175,7 +212,7 @@ def _incrocia(linee, trasversali, maschera):
     #     maschera: maschera delle linee da controllare (verticali; trasposta per le orizzontali).
     if len(trasversali) < 2:
         return linee
-    tolleranza = maschera.shape[0] // 50
+    tolleranza = int(maschera.shape[0] * DERIVA_LINEA)
     tenute = []
     for a, b in linee:
         fascia = maschera[:, max(a - tolleranza, 0):b + tolleranza + 1].any(axis=1)
@@ -203,7 +240,7 @@ def _regolare(linee, lato):
     centri = [(a + b) / 2 for a, b in linee]
     passi = np.diff(centri)
     media = lato / max(len(passi), 1)
-    return len(passi) > 0 and passi.min() > 0.33 * media and passi.max() < 2.5 * media
+    return len(passi) > 0 and passi.min() > CELLA_STRETTA * media and passi.max() < CELLA_LARGA * media
 
 
 def detect_lines(warped):
@@ -259,7 +296,7 @@ def celle_da_contorni(warped):
     if len(buchi) == 0:
         raise ValueError("Celle non trovate.")
     # Scarto i buchi minuscoli (es. dove una linea ripassata due volte lascia uno spiraglio)
-    buchi = [i for i, area in zip(buchi, aree) if area > 0.25 * np.median(aree) and area > 0.002 * thresh.size]
+    buchi = [i for i, area in zip(buchi, aree) if area > CELLA_MINIMA * np.median(aree) and area > 0.002 * thresh.size]
     n = int(round(np.sqrt(len(buchi))))
     if n < 2 or n * n != len(buchi):
         raise ValueError(f"Trovate {len(buchi)} celle: non sono N x N.")
@@ -339,14 +376,14 @@ def prepara_cella(cell_image, ritaglio=0.06, lato_lettera=20, spessore=0.06):
     # Fascia lungo il bordo della cella: un residuo di linea sta quasi tutto lì dentro,
     # una lettera che tocca il bordo (perché scritta storta o grande) no.
     fascia = np.ones((H, W), bool)
-    fascia[int(0.15 * H):H - int(0.15 * H), int(0.15 * W):W - int(0.15 * W)] = False
+    fascia[int(FASCIA_BORDO * H):H - int(FASCIA_BORDO * H), int(FASCIA_BORDO * W):W - int(FASCIA_BORDO * W)] = False
     for i in range(1, numero):
         x, y, larghezza, altezza, area = statistiche[i]
         tocca_bordo = x == 0 or y == 0 or x + larghezza >= W or y + altezza >= H
         if area < 0.001 * H * W:
             continue
         componente = etichette == i
-        if tocca_bordo and (area < 0.002 * H * W or fascia[componente].mean() > 0.7):
+        if tocca_bordo and (area < 0.002 * H * W or fascia[componente].mean() > RESIDUO_LINEA):
             continue
         lettera[componente] = 255
 
@@ -388,15 +425,17 @@ def recognize_letters(model, cells):
     # Riconosce tutte le celle con un'unica chiamata alla rete.
     # Una cella senza segni non viene passata alla rete: la rete risponderebbe comunque con una delle
     # sei lettere (di solito C, con alta probabilità), mentre la risposta giusta è "non c'è niente".
+    # Se la rete ha la settima uscita "altro" e questa vince, la cella contiene una lettera estranea.
     # Returns:
-    #     lettere: lista delle lettere riconosciute (VUOTA per le celle vuote).
-    #     probabilita: matrice (numero celle x 6) con le probabilità della softmax (zero per le celle vuote).
+    #     lettere: lista delle lettere riconosciute (VUOTA per le celle vuote, ESTRANEA per le altre lettere).
+    #     probabilita: matrice (numero celle x 6 o 7) con le probabilità della softmax (zero per le celle vuote).
 
     batch = np.stack([prepara_cella(cell) for cell in cells])
     vuote = ~batch.reshape(len(batch), -1).any(axis=1)
     probabilita = model.predict(batch, verbose=0)
     probabilita[vuote] = 0
-    lettere = [VUOTA if vuota else LETTERE[i] for vuota, i in zip(vuote, probabilita.argmax(axis=1))]
+    classi = LETTERE + [ESTRANEA]
+    lettere = [VUOTA if vuota else classi[i] for vuota, i in zip(vuote, probabilita.argmax(axis=1))]
     return lettere, probabilita
 
 
@@ -426,41 +465,35 @@ def correggi_start_finish(lettere, probabilita):
 
     for i, lettera in enumerate(lettere):
         if lettera in (START, FINISH) and i not in assegnate:
-            ordine = [LETTERE[k] for k in np.argsort(-probabilita[i]) if LETTERE[k] not in (START, FINISH)]
+            ordine = [LETTERE[k] for k in np.argsort(-probabilita[i, :len(LETTERE)])
+                      if LETTERE[k] not in (START, FINISH)]
             correzioni.append((i, lettera, ordine[0]))
             lettere[i] = ordine[0]
 
     return lettere, correzioni
 
 
-def _vince_il_vincolo(probabilita, indice, lettera, distacco=3):
+def celle_incerte(lettere, probabilita, soglia=None):
 
-    # S e F compaiono una sola volta: se una cella è di gran lunga la più simile a quella lettera
-    # (probabilità almeno `distacco` volte quella della seconda cella), la scelta è affidabile anche
-    # quando la probabilità in sé è bassa, come per le lettere piccole delle griglie grandi.
-    colonna = probabilita[:, LETTERE.index(lettera)]
-    altre = np.delete(colonna, indice)
-    return colonna[indice] > 0 and (len(altre) == 0 or colonna[indice] >= distacco * altre.max())
-
-
-def celle_incerte(lettere, probabilita, soglia=SOGLIA_CONFIDENZA):
-
-    # Le celle su cui la lettura non è affidabile: vuote, oppure con la lettera scelta poco probabile.
-    # Per S e F conta anche il vincolo del dominio (vedi _vince_il_vincolo).
-    # Returns: lista di dizionari con indice, lettera, confidenza e le due lettere più probabili.
+    # Le celle su cui la lettura non è affidabile: vuote, con una lettera estranea,
+    # oppure con la lettera scelta poco probabile.
+    # Returns: lista di dizionari con indice, lettera, confidenza e le due lettere valide più probabili.
+    soglia = SOGLIA_CONFIDENZA if soglia is None else soglia
     incerte = []
     for i, lettera in enumerate(lettere):
         if lettera == VUOTA:
             incerte.append({"indice": i, "lettera": VUOTA, "confidenza": 0.0, "alternative": []})
             continue
+        ordine = np.argsort(-probabilita[i, :len(LETTERE)])[:2]
+        alternative = [(LETTERE[k], float(probabilita[i, k])) for k in ordine]
+        if lettera == ESTRANEA:
+            incerte.append({"indice": i, "lettera": ESTRANEA, "confidenza": float(probabilita[i, -1]),
+                            "alternative": alternative})
+            continue
         confidenza = float(probabilita[i, LETTERE.index(lettera)])
         if confidenza >= soglia:
             continue
-        if lettera in (START, FINISH) and _vince_il_vincolo(probabilita, i, lettera):
-            continue
-        ordine = np.argsort(-probabilita[i])[:2]
-        incerte.append({"indice": i, "lettera": lettera, "confidenza": confidenza,
-                        "alternative": [(LETTERE[k], float(probabilita[i, k])) for k in ordine]})
+        incerte.append({"indice": i, "lettera": lettera, "confidenza": confidenza, "alternative": alternative})
     return incerte
 
 
@@ -487,9 +520,10 @@ def _leggi_celle(model, warped, n):
 
 def _punteggio(lettere, probabilita):
 
-    # Quanto la rete è sicura, in media, delle celle non vuote.
+    # Quanto la rete è sicura, in media, che le celle non vuote contengano una delle sei lettere.
+    # Conta solo la probabilità delle sei lettere: una lettera ruotata sembra spesso "altro".
     piene = [i for i, lettera in enumerate(lettere) if lettera != VUOTA]
-    return float(probabilita[piene].max(axis=1).mean()) if piene else 0.0
+    return float(probabilita[piene, :len(LETTERE)].max(axis=1).mean()) if piene else 0.0
 
 
 def leggi_griglia(model, image, n=None, prova_rotazioni=True):
@@ -516,7 +550,7 @@ def leggi_griglia(model, image, n=None, prova_rotazioni=True):
             if quarti == 0:
                 raise
             continue
-        punteggio = _punteggio(lettura[1], lettura[2]) - (0 if quarti == 0 else 0.1)
+        punteggio = _punteggio(lettura[1], lettura[2]) - (0 if quarti == 0 else VANTAGGIO_ROTAZIONE)
         if migliore is None or punteggio > migliore[0]:
             migliore = (punteggio, quarti, ruotata, lettura)
 

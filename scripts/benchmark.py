@@ -12,6 +12,11 @@ Statistiche per la relazione.
    La cartella deve contenere etichette.csv con righe "file;N;lettere" (vedi scripts/generate_grids.py).
    Riporta N rilevato correttamente, accuratezza per lettera, matrice di confusione e
    griglie lette senza errori. Il dettaglio va in statistiche_immagini.csv.
+
+3) Robustezza delle soglie della visione:
+       python -m scripts.benchmark soglie --cartelle examples griglie_test foto_test
+   Moltiplica ogni soglia per 0,5, 0,75, 1,25 e 1,5 e conta griglie lette senza errori
+   ed errori non segnalati.
 """
 
 import argparse
@@ -190,6 +195,59 @@ def statistiche_immagini(args):
     print(f"\nDettaglio salvato in {args.csv}")
 
 
+#################### SOGLIE ####################
+
+# Le soglie della visione (vedi la sezione SOGLIE di smart_vacuum/image_processing.py)
+SOGLIE = ["BLOCCO_SOGLIA", "AREA_MINIMA_GRIGLIA", "CELLA_MINIMA", "COPERTURA_LINEA", "DERIVA_LINEA",
+          "CELLA_STRETTA", "CELLA_LARGA", "ATTRAVERSA", "FASCIA_BORDO", "RESIDUO_LINEA",
+          "SOGLIA_CONFIDENZA", "VANTAGGIO_ROTAZIONE"]
+FATTORI = [0.5, 0.75, 1, 1.25, 1.5]
+
+
+def statistiche_soglie(args):
+
+    # Moltiplica una soglia alla volta per ciascun fattore e conta le griglie lette senza errori
+    # e le celle lette male senza essere segnalate. Una soglia robusta dà gli stessi risultati in un
+    # ampio intorno del suo valore; una soglia fragile cambia i risultati appena la si sposta.
+    import cv2 as cv
+    from keras import models
+    from smart_vacuum import image_processing as ip
+
+    model = models.load_model(args.modello, compile=False)
+    immagini = []
+    for cartella in args.cartelle:
+        with open(os.path.join(cartella, "etichette.csv"), encoding="utf-8") as f:
+            for riga in f:
+                if riga.strip():
+                    nome, _, lettere = riga.strip().split(";")
+                    immagini.append((cv.imread(os.path.join(cartella, nome)), lettere))
+    print(f"Immagini: {len(immagini)}. Per ogni fattore: griglie lette senza errori / errori non segnalati\n")
+    print(f"{'Soglia':<22}{'Valore':>8}" + "".join(f"{'x' + str(f):>12}" for f in FATTORI))
+
+    def misura():
+        perfette = silenziosi = 0
+        for immagine, attese in immagini:
+            try:
+                lettura = ip.leggi_griglia(model, immagine)
+            except (ValueError, cv.error):
+                continue
+            lette = "".join(lettura["lettere"])
+            perfette += lette == attese
+            segnalate = {c["indice"] for c in lettura["incerte"]}
+            silenziosi += sum(a != b and i not in segnalate for i, (a, b) in enumerate(zip(attese, lette)))
+        return perfette, silenziosi
+
+    base = misura()
+    for nome in (args.soglie or SOGLIE):
+        originale = getattr(ip, nome)
+        risultati = []
+        for fattore in FATTORI:
+            setattr(ip, nome, originale * fattore)
+            risultati.append(base if fattore == 1 else misura())
+        setattr(ip, nome, originale)
+        print(f"{nome:<22}{originale:>8.3g}" + "".join(f"{f'{p}/{e}':>12}" for p, e in risultati), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description="Statistiche per la relazione di Smart Vacuum")
     sotto = parser.add_subparsers(dest="comando", required=True)
@@ -211,8 +269,15 @@ def main():
     p_immagini.add_argument("--modello", default="models/smart_vacuum.keras")
     p_immagini.add_argument("--csv", default="statistiche_immagini.csv")
 
+    p_soglie = sotto.add_parser("soglie", help="robustezza delle soglie della visione")
+    p_soglie.add_argument("--cartelle", nargs="+", required=True, help="cartelle con immagini ed etichette.csv")
+    p_soglie.add_argument("--soglie", nargs="*", help="solo queste soglie (default: tutte)")
+    p_soglie.add_argument("--modello", default="models/smart_vacuum.keras")
+
     args = parser.parse_args()
-    if args.comando == "ricerca":
+    if args.comando == "soglie":
+        statistiche_soglie(args)
+    elif args.comando == "ricerca":
         statistiche_ricerca(args)
     else:
         statistiche_immagini(args)
