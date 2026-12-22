@@ -4,7 +4,9 @@
 
 An AI robot vacuum that reads a hand-drawn map of a house, works out the cheapest cleaning plan, and carries it out in a 3D simulation.
 
-![The robot cleaning a room in the 3D simulation](docs/simulation.webp)
+**[Try the 3D simulation in your browser](https://davidem018.github.io/smart-vacuum/)** (the interface is in Italian)
+
+[![The robot cleaning a room in the 3D simulation](docs/simulation.webp)](https://davidem018.github.io/smart-vacuum/)
 
 ## How it works
 
