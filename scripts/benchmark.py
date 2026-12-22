@@ -29,7 +29,7 @@ from collections import Counter
 os.environ.setdefault("TF_CPP_MIN_LOG_LEVEL", "2")
 
 from smart_vacuum.algorithm import ALGORITMI, risolvi
-from smart_vacuum.config import LETTERE, VUOTA
+from smart_vacuum.config import ESTRANEA, LETTERE, VUOTA
 from smart_vacuum.problem import crea_problema, heuristic_originale, heuristic_tragitto
 
 
@@ -180,7 +180,7 @@ def statistiche_immagini(args):
     print(f"Celle lette male senza segnalazione: {errori_non_segnalati}")
 
     print("\nMatrice di confusione (righe = lettera vera, colonne = lettera letta)")
-    colonne = LETTERE + [VUOTA]
+    colonne = LETTERE + [VUOTA, ESTRANEA]
     print("     " + "".join(f"{l:>6}" for l in colonne) + "  accuratezza")
     for vera in LETTERE:
         riga_conf = [confusione[(vera, letta)] for letta in colonne]

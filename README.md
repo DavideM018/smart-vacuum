@@ -25,7 +25,7 @@ Each cell of the N×N grid is a room, and its letter gives the state of that roo
 1. **Computer vision** (`smart_vacuum/image_processing.py`): OpenCV finds the grid, corrects its perspective and splits it into cells. Every quadrilateral in the image is a candidate, and the largest one divided into N×N cells wins, so the edge of a sheet of paper on a dark table is not mistaken for the grid. Cells are found as the closed spaces between the lines, which works with crooked hand-drawn lines and cells of different sizes. If the sheet was photographed sideways, the program tries all four rotations and keeps the one the network is most sure about.
 2. **Letter recognition** (`scripts/train_model.py`): a small Keras CNN (57,000 parameters) reads all cells in one call. It has seven outputs: the six letters plus "other", for any other letter. It is trained on handwritten letters from EMNIST and on printed letters drawn with fonts bundled with Matplotlib. If it finds two `S` or no `F`, the most likely cells win.
 3. **Knowing when it doesn't know**: an empty cell, a letter that is none of the six, and a letter read with less than 70% confidence all stop the program. It shows its best guesses and asks for a fix (see [Correcting a reading](#correcting-a-reading)).
-4. **Search** (`smart_vacuum/problem.py`, `smart_vacuum/algorithm.py`): BFS, uniform-cost search, greedy best-first and A* look for a plan. A move costs 1, a cleaning action costs 3.
+4. **Search** (`smart_vacuum/problem.py`, `smart_vacuum/algorithm.py`): A* looks for the cheapest plan. BFS, uniform-cost search and greedy best-first are also available, to compare them (see [Choosing the search algorithm](#choosing-the-search-algorithm)). A move costs 1, a cleaning action costs 3.
 5. **Simulation** (`web/`): the plan is exported to JSON and played in a Three.js scene.
 
 ## Results
@@ -47,9 +47,9 @@ The numbers below are measured on grids generated with `--seed 7`, which were ne
 
 **Vision, generated grids**: on 60 printed grids with N from 3 to 8, N is correct on 60 of 60 and all 1,796 letters are read correctly.
 
-**Vision, simulated photos**: on 100 simulated photos of a printed sheet on a dark table (perspective, uneven light, shadows, noise and JPEG compression, N from 3 to 8), N is correct on 100 of 100. 89 grids are read without errors. In the other 11, 153 letters are not recognised, and every one of them is flagged, so the program stops and asks instead of planning on a wrong map. They are all small: under 20 pixels tall in the photo, in 7×7 and 8×8 grids. In the real photos above, letters are 40 to 60 pixels tall.
+**Vision, simulated photos**: on 100 simulated photos of a printed sheet on a dark table (perspective, uneven light, shadows, noise and JPEG compression, N from 3 to 8), N is correct on 100 of 100. 89 grids are read without errors. In the other 11, 153 letters are not recognised, and every one of them is flagged, so the program stops and asks instead of planning on a wrong map. They are all small: under 20 pixels tall in the photo, in grids from 6×6 to 8×8. In the real photos above, letters are 40 to 60 pixels tall.
 
-**Letters that are none of the six**: in 60 grids (half printed, half simulated photos) with one foreign capital letter each, the foreign letter is flagged in 60 of 60. The previous network, which had no "other" output, flagged 23. On EMNIST's test set, 96.5% of the other twenty handwritten letters are rejected, and 2.2% of the six letters are rejected by mistake.
+**Letters that are none of the six**: in 60 grids (half printed, half simulated photos) with one foreign capital letter each, the foreign letter is flagged in 60 of 60. The previous network, which had no "other" output, flagged 23. This was a one-off check: its script is not in the repository. On EMNIST's test set, 96.5% of the other twenty handwritten letters are rejected, and 2.2% of the six letters are rejected by mistake.
 
 To reproduce these numbers:
 
@@ -96,13 +96,19 @@ python -m venv .venv
 source .venv/bin/activate        # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-python -m smart_vacuum examples/griglia3.jpg --simula nessuno --esporta web/simulazione.json
+python -m smart_vacuum examples/griglia3.jpg --algoritmo tutti --simula nessuno --esporta web/simulazione.json
 python -m http.server 8000 -d web
 ```
 
 Then open <http://localhost:8000>. The page loads Three.js from a CDN, so it needs an internet connection.
 
 Use `--n 5` to set the grid size by hand. Without `--simula nessuno`, the plan also opens step by step in Matplotlib windows.
+
+### Choosing the search algorithm
+
+By default only A* runs. `--algoritmo` picks another one: `BFS`, `UCS`, `Greedy` or `astar`. `--algoritmo tutti` runs all four and prints a comparison; with `--esporta`, the simulation then lets you switch between their plans.
+
+On large grids the choice matters: on three random 6×6 grids A* took between 0.06 and 0.95 seconds, while BFS took 7 seconds on two of them and had not finished after 2 million nodes on the third.
 
 ### Correcting a reading
 
@@ -138,7 +144,7 @@ They check that every plan reaches the goal at its declared cost, that BFS, unif
 
 ## Limitations
 
-- Search still grows quickly with the number of dirty rooms. In a small sample of 11 random 6×6 grids, A* expanded about 8,000 nodes on average; the command line also runs BFS and uniform-cost search, which can take much longer.
+- Search still grows quickly with the number of dirty rooms. In a small sample of 11 random 6×6 grids, A* expanded about 8,000 nodes on average. BFS and uniform-cost search take much longer, so they run only when asked.
 - Letters under about 20 pixels tall in the photo are often flagged as unknown, even when they are valid. Taking the photo closer fixes it.
 - Only three real photos have been tested, all with my handwriting and the same light. The larger measurements use simulated photos.
 - The "other" output was trained on letters only: digits and symbols are not covered.

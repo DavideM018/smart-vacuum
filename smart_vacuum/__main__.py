@@ -5,7 +5,8 @@ Esempi:
     python -m smart_vacuum                       # usa examples/griglia1.jpg e rileva N da solo
     python -m smart_vacuum examples/griglia3.jpg
     python -m smart_vacuum examples/griglia3.jpg --n 5    # N indicato a mano
-    python -m smart_vacuum examples/griglia2.jpg --simula tutti
+    python -m smart_vacuum examples/griglia2.jpg --algoritmo BFS      # cerca il piano con BFS invece che con A*
+    python -m smart_vacuum examples/griglia2.jpg --algoritmo tutti    # confronta i quattro algoritmi
     python -m smart_vacuum foto.jpg --correggi 2,3=D      # corregge a mano la cella in riga 2, colonna 3
 """
 
@@ -72,6 +73,32 @@ def descrivi_incerta(cella, n):
     return f"   riga {riga}, colonna {colonna}: forse {ipotesi}"
 
 
+def nome_algoritmo(testo):
+
+    # Accetta i nomi senza distinguere maiuscole e minuscole, e "astar" per A*
+    # (in alcune shell l'asterisco ha un significato speciale).
+    nomi = {nome.lower(): nome for nome in ALGORITMI} | {"astar": "A*", "tutti": "tutti", "nessuno": "nessuno"}
+    return nomi.get(testo.lower(), testo)
+
+
+def scegli_algoritmi(algoritmo, simula):
+
+    # Decide quali algoritmi eseguire e quali piani simulare.
+    # Senza --algoritmo basta quello che serve a --simula, o A* se non è indicato neanche quello.
+    # Returns: (algoritmi da eseguire, piani da simulare). ValueError se le due opzioni non sono compatibili.
+    tutti = list(ALGORITMI)
+    if algoritmo is None:
+        algoritmo = simula if simula not in (None, "nessuno") else "A*"
+    da_eseguire = tutti if algoritmo == "tutti" else [algoritmo]
+    if simula is None:
+        simula = "A*" if algoritmo == "tutti" else algoritmo
+    da_simulare = {"nessuno": [], "tutti": da_eseguire}.get(simula, [simula])
+    if not set(da_simulare) <= set(da_eseguire):
+        raise ValueError(f"--simula {simula} richiede di eseguire anche {simula}: "
+                         f"usa --algoritmo {simula} oppure --algoritmo tutti")
+    return da_eseguire, da_simulare
+
+
 def esporta_json(percorso, immagine, n, lettere, lettura, risultati):
 
     # Salva griglia e piani trovati in un file JSON, letto dalla grafica web (cartella web/).
@@ -107,8 +134,11 @@ def main():
     parser.add_argument("immagine", nargs="?", default=str(RADICE / "examples" / "griglia1.jpg"), help="immagine della griglia")
     parser.add_argument("--n", type=int, default=None, help="dimensione N (se omessa viene rilevata)")
     parser.add_argument("--modello", default=str(RADICE / "models" / "smart_vacuum.keras"), help="file del modello addestrato")
-    parser.add_argument("--simula", default="A*", choices=list(ALGORITMI) + ["tutti", "nessuno"],
-                        help="piano da simulare (default: A*)")
+    parser.add_argument("--algoritmo", type=nome_algoritmo, default=None, choices=list(ALGORITMI) + ["tutti"],
+                        help="algoritmo di ricerca (default: A*, il più veloce tra quelli ottimi); "
+                             "'tutti' li confronta, ma BFS e UCS sono lenti sulle griglie grandi")
+    parser.add_argument("--simula", type=nome_algoritmo, default=None, choices=list(ALGORITMI) + ["tutti", "nessuno"],
+                        help="piano da simulare (default: quello dell'algoritmo scelto)")
     parser.add_argument("--correggi", type=correzione, action="append", default=[], metavar="R,C=L",
                         help="corregge la lettera in riga R, colonna C (da 1); si può ripetere")
     parser.add_argument("--accetta-incerte", action="store_true",
@@ -116,6 +146,10 @@ def main():
     parser.add_argument("--esporta", default=None, metavar="FILE",
                         help="salva griglia e piani in un JSON per la grafica web (es. web/simulazione.json)")
     args = parser.parse_args()
+    try:
+        da_eseguire, da_simulare = scegli_algoritmi(args.algoritmo, args.simula)
+    except ValueError as errore:
+        parser.error(str(errore))
 
     # Inizializzazione
     image = cv.imread(args.immagine)
@@ -181,9 +215,10 @@ def main():
             print(f"   stanza {lettera} in riga {riga}, colonna {colonna}")
         return
 
-    # Ragionamento: ricerca con algoritmi non informati e informati
+    # Ragionamento: ricerca con l'algoritmo scelto (o con tutti, per confrontarli)
     risultati = {}
-    for nome, (_, tipo) in ALGORITMI.items():
+    for nome in da_eseguire:
+        _, tipo = ALGORITMI[nome]
         risultato = risolvi(smart_vacuum, nome)
         risultati[nome] = risultato
         print(f"\nSoluzione trovata con {nome} (ricerca {tipo}):")
@@ -199,10 +234,9 @@ def main():
         esporta_json(args.esporta, args.immagine, n, lettere, lettura, risultati)
 
     # Esecuzione: simulazione del piano
-    if args.simula == "nessuno":
+    if not da_simulare:
         return
     from .visualization import generate_grid_images  # importato qui: apre finestre grafiche
-    da_simulare = list(ALGORITMI) if args.simula == "tutti" else [args.simula]
     for nome in da_simulare:
         if risultati[nome]["azioni"] is not None:
             generate_grid_images(lettere, risultati[nome]["azioni"], find_position(lettere, START))
